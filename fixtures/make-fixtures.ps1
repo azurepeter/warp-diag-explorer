@@ -94,4 +94,59 @@ $mac = @{
   'sysinfo.json' = '{"uptime": 86400, "distribution_id": "macos", "kernel_version": "24.2.0", "host_name": "mac-test.local"}'
 }
 New-Zip (Join-Path $Out 'macnew.zip') $mac
+
+# ---------------- Windows: connected, but the tunnel keeps dropping (made-up values) ----------------
+# Also carries the patterns a healthy Windows client shows that must NOT be reported as faults:
+# the outside-tunnel trace to the tunnel's own endpoint refused with 10013, an IPv6 trace with no route,
+# snapshot clean-up "Access is denied", and an app process that logged the previous version before an upgrade.
+$b = [datetime]::SpecifyKind([datetime]'2026-12-10T08:00:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=5120 run_id=x'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+for ($s = 60; $s -lt 3600; $s += 100) {
+  $t = $b.AddSeconds($s)
+  $d.Add((L $t 'INFO' 'warp_connection::tunnel' 'Initiate WARP connection protocol=Wireguard'))
+  $d.Add((L $t.AddSeconds(2) 'INFO' 'actor_connection::handler' 'Connection startup completed'))
+  $d.Add((L $t.AddSeconds(20) 'DEBUG' 'actor_connection::network' 'Routes changed: 109 in the last 30 seconds'))
+  $d.Add((L $t.AddSeconds(21) 'DEBUG' 'actor_connection::handler' 'Aborted connection driver task tunnel_connection_result=None'))
+  $d.Add((L $t.AddSeconds(21) 'INFO' 'warp_connection::wintun' 'Shutting down the wintun tunnel'))
+  $d.Add((L $t.AddSeconds(22) 'ERROR' 'actor_connection::handler' 'Connection experienced runtime error error=TunnelError(TunDriverStopped)'))
+  $d.Add((L $t.AddSeconds(22) 'DEBUG' 'actor_connection::handler' 'Reconnecting on connection failure failure=Tunnel'))
+  $d.Add((L $t.AddSeconds(22) 'WARN' 'actor_ipc::broadcast' 'IPC client broadcast queue full; dropping id=00000000-0000-0000-0000-000000000000'))
+  $d.Add((L $t.AddSeconds(23) 'INFO' 'actor_connection::controller' 'Disconnecting before reconnect reason=NetworkChanged'))
+}
+$d.Add((L $b.AddMinutes(30) 'WARN' 'connectivity_check' 'Network trace failed error=ReqwestError(reqwest::Error { kind: Request, url: "https://engage.cloudflareclient.com/cdn-cgi/trace", source: ConnectError("tcp connect error", 162.159.193.5:443, Os { code: 10013, kind: PermissionDenied, message: "An attempt was made to access a socket in a way forbidden by its access permissions." }) })'))
+$snap = (L $b.AddMinutes(5) 'ERROR' 'utilities::fs::limit' 'Capturing snapshots: Failed to delete diagnostic file err=Os { code: 5, kind: PermissionDenied, message: "Access is denied." } file_path="C:\\ProgramData\\Cloudflare\\snapshots\\example.log"')
+$trace = { param($via, $ok, $err)
+  if ($ok) { "Trace 'https://engage.cloudflareclient.com/cdn-cgi/trace' via ${via}:`r`n`tfl=1`r`n`th=engage.cloudflareclient.com`r`n`twarp=off`r`n`r`n" }
+  else { "Error Tracing 'engage.cloudflareclient.com' via ${via}:`r`nreqwest::Error { kind: Request, source: ConnectError(`"tcp connect error`", $err) }`r`n`r`n" } }
+$conn = "`r`n====================================================================`r`nTunnel Endpoint`r`n====================================================================`r`n`r`n162.159.193.5`r`n`r`n" +
+  "====================================================================`r`nTrace Result`r`n====================================================================`r`n`r`nInside Tunnel`r`n-------------`r`n`r`n" +
+  "Trace 'https://connectivity.cloudflareclient.com/cdn-cgi/trace' via 162.159.138.65:`r`n`tfl=1`r`n`twarp=on`r`n`r`nOutside Tunnel`r`n--------------`r`n`r`n" +
+  (& $trace '2606:4700:102::3' $false 'Os { code: 10051, kind: NetworkUnreachable, message: "A socket operation was attempted to an unreachable network." }') +
+  (& $trace '162.159.193.5' $false 'Os { code: 10013, kind: PermissionDenied, message: "An attempt was made to access a socket in a way forbidden by its access permissions." }') +
+  (& $trace '162.159.192.1' $true '')
+$gui = @(
+  '2026-12-09T07:00:00Z|INFO|VersionInfo: version=2026.9.3927.0 |Warp.UI.App|'
+  '2026-12-09T07:00:01Z|INFO|AppSettings: {'
+  '  "theme": "system"'
+  '}'
+  '2026-12-09T07:00:02Z|INFO|Daemon session ID: 1 GUI session ID: 1 |Warp.UI.IPC.Connection.WarpConnection|'
+  '[2026-12-10T07:55:00.100Z][INFO][7300.file.start] Log started, build: 2026.9.4083.0'
+  '[2026-12-10T07:55:00.200Z][INFO][7300] VersionInfo: version=2026.9.4083.0'
+  '[2026-12-10T07:55:01.000Z][INFO][7300] IPCManager: received status update from daemon: DaemonStatus.connected'
+) -join "`r`n"
+$wl = @{
+  'platform.txt' = "windows`r`n"
+  'version.txt' = "2026.9.4083.0`r`n"
+  'warp-status.txt' = "Ok(Connected { network_health: NetworkHealthy, edge_connection_source_ip: Some(192.0.2.10) })`r`n"
+  'date.txt' = "Thu, 10 Dec 2026 09:05:00 +0000`r`n"
+  'daemon.log' = ($d -join "`r`n") + "`r`n"
+  'snapshots-collection.log' = $snap + "`r`n"
+  'gui-log-testuser.log' = $gui + "`r`n"
+  'processes.txt' = " Id ParentId Name StartTime`r`n 5120 1200 warp-svc.exe 10/12/2026 07:59:59`r`n 7300 6100 Cloudflare WARP.exe 10/12/2026 07:55:00`r`n"
+  'connectivity.txt' = $conn
+  'sysinfo.json' = '{"uptime": 90000, "long_os_version": "Windows 11 Pro 24H2", "kernel_version": "26200", "host_name": "PC-TEST02", "total_memory": 17179869184}'
+}
+New-Zip (Join-Path $Out 'winloop.zip') $wl
 Get-ChildItem $Out -Filter *.zip | Select-Object Name, Length
