@@ -126,7 +126,12 @@ function Invoke-Cf {
         catch {
             $code = 0
             if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-            if (($code -eq 429 -or $code -ge 500) -and $try -lt 4) { Start-Sleep -Seconds (5 * $try); continue }
+            # Retry rate limits, server errors and dropped connections (no HTTP response at all).
+            $net = $code -eq 0 -and ($_.Exception.GetType().Name -match 'HttpRequest|IOException|WebException|Aggregate|TaskCanceled|Socket')
+            if (($code -eq 429 -or $code -ge 500 -or $net) -and $try -lt 4) {
+                if ($OutFile) { Remove-Item -LiteralPath $OutFile -ErrorAction SilentlyContinue }
+                Start-Sleep -Seconds (5 * $try); continue
+            }
             throw
         }
     }
