@@ -116,6 +116,7 @@ code,.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px;ov
 .drop.on{display:flex}
 .prog{position:fixed;left:0;top:0;height:6px;background:var(--red);width:100%;transform:scaleX(0);transform-origin:0 0;z-index:10;transition:transform .15s}
 .empty{padding:40px max(3vw,16px);color:var(--mute)}
+.start{max-width:880px;padding-top:clamp(40px,10vh,120px)}.start .acts{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 14px}.start .hint{color:var(--mute);font-size:14px;margin:0}
 dialog{border:2px solid var(--ink);background:var(--bg);color:var(--ink);max-width:min(900px,92vw);width:100%}
 dialog textarea{width:100%;height:50vh;font:12px 'JetBrains Mono',monospace;background:var(--panel);color:var(--ink);border:0}
 @media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}#v-logs.on,#v-files.on{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.side{border-right:0;border-bottom:1px solid var(--ink);max-height:140px;display:flex;flex-wrap:wrap;padding:4px}.side h4{display:none}.side a{border-left:0;border-bottom:3px solid transparent}.side a.on{border-bottom-color:var(--red)}}
@@ -527,12 +528,12 @@ function headline(){
   return['No obvious faults in this diag','Nothing matched the known failure patterns. Use the volume chart and the log filters to look at the time the user reported.'];
 }
 function renderDiagnose(){
-  const el=$('#v-diagnose');if(!D){el.innerHTML='<div class="empty">Drop a warp-diag zip anywhere, or use <b>Open diag zip</b>.</div>';return}
+  const el=$('#v-diagnose');if(!D){el.innerHTML='<div class="band start"><h1>Drop a warp-diag zip to find out what went wrong</h1><p class="lede">Works with diags from Linux, Windows and macOS. Everything runs in this browser tab: nothing is uploaded or stored, and the page cannot make network requests.</p><div class="acts"><label class="openb" for="pick">Open diag zip</label><button id="loadsample" type="button">Try a sample diag</button></div><p class="hint">The sample is synthetic. It is modelled on a real incident, but every value in it is made up.</p></div>';return}
   const[h,l]=headline();const F=D.facts;const dm=D.fams.find(x=>x.kind==='daemon'&&x.msg.length);const storm=D.findings.find(x=>x.id==='ipc-storm');
   const nW=D.fams.reduce((a,X)=>a+X.lvc[3],0),nE=D.fams.reduce((a,X)=>a+X.lvc[4],0);
   const figs=[[F.version||'—','Client version'],[F.platform||'—','Platform'],[F.connected?'Connected':(F.status?'Not connected':'—'),'Status at collection',!!F.status&&!F.connected],[storm?nf(storm.peak)+'/s':'normal','Peak IPC requests',!!storm],[dm?dur(dm.t1-dm.t0):'—','Daemon log coverage'],[nf(nE)+' / '+nf(nW),'Errors / warnings']];
   const sc={crit:'Critical',warn:'Warning',info:'Info',ok:'OK'};
-  el.innerHTML='<div class="band">'+(D.sample?'<div class="banner">Showing a <b>synthetic sample diag</b> that reproduces a real incident. Drop your own warp-diag zip anywhere to analyse it. Everything runs in this browser tab; nothing is uploaded or stored.</div>':'')+
+  el.innerHTML='<div class="band">'+(D.sample?'<div class="banner">Showing a <b>synthetic sample diag</b>, modelled on a real incident with made-up values. Drop your own warp-diag zip anywhere to analyse it. Everything runs in this browser tab; nothing is uploaded or stored.</div>':'')+
    '<div class="top"><div><h1>'+esc(h)+'</h1><p class="lede">'+esc(l)+'</p><div class="acts" style="margin-top:14px"><button id="copyrep">Copy findings as Markdown</button>'+(!D.sample?'':'')+'</div></div><div class="figs">'+figs.map(x=>'<div class="fg'+(x[2]?' crit':'')+'"><span>'+esc(x[1])+'</span><b>'+esc(x[0])+'</b></div>').join('')+'</div></div>'+
    '<div class="chips" id="chips"><span class="note">Lines per minute (UTC):</span>'+D.fams.filter(X=>X.min.size>1).slice(0,8).map(X=>'<button data-c="'+esc(X.name)+'" class="'+(X.name===st.chart?'on':'')+'">'+esc(X.name)+'</button>').join('')+'</div>'+
    '<div class="fig" id="fig"><svg id="chart" role="img" aria-label="Log lines per minute"></svg></div><p class="note">Red shading marks the windows the findings point at. Click the chart to open the logs at that minute.</p>'+
@@ -672,29 +673,30 @@ addEventListener('drop',e=>{e.preventDefault();dc=0;$('#drop').classList.remove(
 /* ---------- synthetic sample ---------- */
 function sample(){
   let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;const hex=n=>Array.from({length:n},()=>'0123456789abcdef'[Math.floor(rnd()*16)]).join('');const uid=()=>hex(8)+'-'+hex(4)+'-4'+hex(3)+'-a'+hex(3)+'-'+hex(12);
-  const T0=Date.UTC(2026,11,10,15,40,0);const I=t=>new Date(t).toISOString();const A=[],B=[],G=[],N=[];
+  const T0=Date.UTC(2026,0,15,8,40,0);const I=t=>new Date(t).toISOString();const A=[],B=[],G=[],N=[];
   const ln=(arr,t,lv,loc,m)=>arr.push(I(t)+' '+lv.padStart(5)+' '+loc+': '+m);
   const ty=['GetAppSettings','GetAppSettings','GetMDMConfigurations','GetRegistrationInfo','GetDaemonStatus','GetPackageUpdateInProgress'];
   for(let t=T0;t<T0+20*60e3;t+=4000){ln(A,t,'DEBUG','actor_ipc::dispatch','Ipc request: '+uid()+'; '+ty[Math.floor(rnd()*ty.length)]);if(rnd()<.05)ln(A,t+40,'DEBUG','actor_connection::controller','Connection healthy state=Connected')}
   ln(A,T0+1000,'INFO','warp_connection::tunnel','Initiate WARP connection protocol=Masque');
-  const S0=Date.UTC(2026,11,10,16,0,0);
+  const S0=Date.UTC(2026,0,15,9,0,0);
   for(let t=S0;t<S0+150e3;t+=7){const arr=t<S0+75e3?A:B;ln(arr,t,'DEBUG','actor_ipc::dispatch','Ipc request: '+uid()+'; '+ty[Math.floor(rnd()*ty.length)]);
     if(rnd()<.006)ln(arr,t+1,'WARN','actor_ipc::handler','IPC client exceeded in-flight request quota; rejecting request id='+uid()+' request_type=GetAppSettings quota=64');
-    if(rnd()<.01)ln(arr,t+2,'DEBUG','actor_ipc::transport::socket','IPC reader task finished client_id=IpcClientId { connection_id: '+uid()+', transport: Socket, process_id: Process { pid: 554222, process_name: "/usr/lib/warp/warp-taskbar (deleted)" } }')}
+    if(rnd()<.01)ln(arr,t+2,'DEBUG','actor_ipc::transport::socket','IPC reader task finished client_id=IpcClientId { connection_id: '+uid()+', transport: Socket, process_id: Process { pid: 41877, process_name: "/usr/lib/warp/warp-taskbar (deleted)" } }')}
   ln(B,S0+192e3,'ERROR','actor_emergency_disconnect::handler','Failed to execute API request err=Cancelled request_id='+uid());
-  const R=Date.UTC(2026,11,10,16,5,55,801);ln(B,R,'INFO','warp::warp_service','Starting WarpService pid=348851 run_id='+uid());ln(B,R+1,'INFO','warp::warp_service','Version: 2026.9.3927.0');ln(B,R+170,'INFO','warp_connection::tunnel','Initiate WARP connection protocol=Masque');
+  const R=Date.UTC(2026,0,15,9,5,55,801);ln(B,R,'INFO','warp::warp_service','Starting WarpService pid=52190 run_id='+uid());ln(B,R+1,'INFO','warp::warp_service','Version: 2026.9.3927.0');ln(B,R+170,'INFO','warp_connection::tunnel','Initiate WARP connection protocol=Masque');
   for(let t=R+5000;t<R+40*60e3;t+=5000)ln(B,t,'DEBUG','actor_ipc::dispatch','Ipc request: '+uid()+'; GetDaemonStatus');
-  const g=(t,l,p,m)=>G.push('['+I(t)+']['+l+']['+p+'] (Memory: 185135104 bytes) '+m);
-  for(let k=0;k<14;k++){const t=Date.UTC(2026,11,10,16,3,27)+k*9000;g(t,'ERROR',554222,'Error creating IPC client (attempt 1/5): No such file or directory (os error 2)');g(t+40,'INFO',554222,'Window visibility changed: WindowVisibility.visible → WindowVisibility.hidden, bootstrap state: BootstrapState.completed');g(t+150,'INFO',554222,'Window visibility changed: WindowVisibility.hidden → WindowVisibility.visible, bootstrap state: BootstrapState.completed');if(k%3===0)g(t+300,'ERROR',554222,'Bootstrap failed: Error initializing client')}
-  g(R-11000,'INFO',348675,'VersionInfo: version=2026.9.3927.0');
+  const g=(t,l,p,m)=>G.push('['+I(t)+']['+l+']['+p+'] (Memory: 171966464 bytes) '+m);
+  for(let k=0;k<14;k++){const t=Date.UTC(2026,0,15,9,3,27)+k*9000;g(t,'ERROR',41877,'Error creating IPC client (attempt 1/5): No such file or directory (os error 2)');g(t+40,'INFO',41877,'Window visibility changed: WindowVisibility.visible → WindowVisibility.hidden, bootstrap state: BootstrapState.completed');g(t+150,'INFO',41877,'Window visibility changed: WindowVisibility.hidden → WindowVisibility.visible, bootstrap state: BootstrapState.completed');if(k%3===0)g(t+300,'ERROR',41877,'Bootstrap failed: Error initializing client')}
+  g(R-11000,'INFO',52114,'VersionInfo: version=2026.9.3927.0');
   for(let t=T0;t<R+40*60e3;t+=15000)N.push(I(t)+' warp-network-health-stats: Network health stats interval_stats=[("15s", MonitorTunnelStats { rtt_ms: '+(6+Math.floor(rnd()*4))+', estimated_loss: 0.0 })]');
   const f=(name,text)=>({name,size:text.length,bin:false,text});
-  return[f('platform.txt','linux\n'),f('version.txt','Version: 2026.9.3927.0\n\nCommit: 0000000\n'),f('warp-status.txt','Ok(Connected { network_health: NetworkHealthy, edge_connection_source_ip: Some(192.0.2.10) })\n'),f('date.txt','Thu, 10 Dec 2026 16:49:57 +0000\n'),
+  return[f('platform.txt','linux\n'),f('version.txt','Version: 2026.9.3927.0\n\nCommit: 0000000\n'),f('warp-status.txt','Ok(Connected { network_health: NetworkHealthy, edge_connection_source_ip: Some(192.0.2.10) })\n'),f('date.txt','Thu, 15 Jan 2026 09:49:57 +0000\n'),
     f('warp-settings.txt','Merged configuration:\n(network policy)\tMode: WarpWithDnsOverHttps\n(network policy)\tWARP tunnel protocol: MASQUE\n(derived)\tAlways On: true\n'),f('warp-account.txt','Device ID: 00000000-0000-0000-0000-000000000000\nManaged: true\nAccount: Team { organization: "example-org" }\n'),
     f('daemon.1.log',A.join('\n')),f('daemon.log',B.join('\n')),f('desktop-svc-sample.log',G.join('\n')),f('network-health-stats.log',N.join('\n')),f('warp-dns-fallbacks.txt','192.0.2.53:53\n')];
 }
 window.wde={openBlobs,loadFiles,get D(){return D}};
-loadFiles(sample(),'sample-diag.zip (synthetic)').then(()=>{D.sample=true;renderDiagnose()});
+document.addEventListener('click',e=>{if(!e.target.closest('#loadsample'))return;loadFiles(sample(),'sample-diag.zip (synthetic)').then(()=>{D.sample=true;renderDiagnose();go('diagnose')})});
+renderAll();
 }
 </script>
 </body>
