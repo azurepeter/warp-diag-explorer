@@ -226,16 +226,39 @@ function Add-Row($term, $dev, $cmdId, $status, $file, $note) {
 
 function Save-Capture($cmd, $dev) {
     $id = Get-Prop $cmd 'id'
-    $fname = Get-Prop $cmd 'filename'
-    if (-not $fname) { $fname = "$id.zip" }
+    $fname = [string](Get-Prop $cmd 'filename')
     $label = Get-SafeName (Get-Prop $dev 'deviceName', 'device_name', 'user_email', 'personEmail', 'deviceId', 'device_id')
     $stamp = ''
     $cd = Get-Prop $cmd 'created_date'
     if ($cd) { $stamp = '_' + ([datetime]$cd).ToUniversalTime().ToString('yyyyMMdd-HHmm') }
     $path = Join-Path $OutDir ("{0}{1}_{2}.zip" -f $label, $stamp, $id.Substring(0, [Math]::Min(8, $id.Length)))
     if (Test-Path -LiteralPath $path) { return $path }
-    Invoke-Cf -Path "/$id/downloads/$([uri]::EscapeDataString($fname))" -OutFile $path
-    return $path
+
+    # The API reference doesn't say exactly what {filename} must be. Try the list's filename with its
+    # path kept, then its last segment, each with and without .zip, then "<id>.zip".
+    $seg = { param($s) (($s -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/' }
+    $cands = [System.Collections.Generic.List[string]]::new()
+    foreach ($n in @($fname, ($fname -split '/')[-1])) {
+        if (-not $n) { continue }
+        $cands.Add((& $seg $n))
+        if ($n -notmatch '\.zip$') { $cands.Add((& $seg ($n + '.zip'))) }
+    }
+    $cands.Add([uri]::EscapeDataString("$id.zip"))
+    $tried = @()
+    foreach ($c in ($cands | Select-Object -Unique)) {
+        try {
+            Invoke-Cf -Path "/$id/downloads/$c" -OutFile $path
+            if ((Get-Item -LiteralPath $path).Length -gt 0) { return $path }
+            Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue; $tried += "$c (empty)"
+        }
+        catch {
+            Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
+            $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            if ($code -ne 404 -and $code -ne 400) { throw }
+            $tried += "$c ($code)"
+        }
+    }
+    throw "no download name worked; API filename='$fname'; tried: $($tried -join ', ')"
 }
 
 try {
@@ -339,7 +362,8 @@ try {
 finally {
     if ($manifest.Count) {
         $mp = Join-Path $OutDir 'manifest.csv'
-        $manifest | Export-Csv -LiteralPath $mp -NoTypeInformation -Encoding utf8
+        $csv = @{ LiteralPath = $mp; Encoding = 'utf8' }; if ($PSVersionTable.PSVersion.Major -lt 6) { $csv.NoTypeInformation = $true }
+        $manifest | Export-Csv @csv
         $ok = @($manifest | Where-Object { $_.file }).Count
         Write-Host "`n$ok zip(s) in $OutDir"
         Write-Host "Manifest: $mp"
