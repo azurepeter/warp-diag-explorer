@@ -64,6 +64,13 @@ svg text{font:13px Archivo,sans-serif;fill:var(--mute);paint-order:stroke;stroke
 .crit .sev{color:var(--red)}
 .warn .sev{color:var(--warn)}
 .ok .sev{color:var(--ok)}
+.btnl{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--ink);border-radius:2px;cursor:pointer}
+#bwrap .acts{display:flex;flex-wrap:wrap;gap:12px;margin:22px 0 10px}#bacts{display:contents}#bwrap .hint{color:var(--mute);font-size:14px;margin:0 0 14px;min-height:1.4em}
+.bscroll{overflow-x:auto;border-top:3px solid var(--ink)}
+.bt td,.bt th{white-space:normal}.bt tbody tr{cursor:pointer}.bt tbody tr:hover{background:var(--sel)}
+.bt td small{display:block;color:var(--mute);font-size:13px}.bt{min-width:1040px}.bt .bn{overflow-wrap:anywhere;min-width:14ch;max-width:24ch}.bt td:nth-child(5){max-width:20ch;overflow-wrap:anywhere}
+.bt td.sev.crit{color:var(--red)}.bt td.sev.warn{color:var(--warn)}.bt td.sev.ok{color:var(--ok)}
+.bt .c{color:var(--red);font-size:13px;margin-top:3px}.bt .w{color:var(--mute);font-size:13px;margin-top:3px}.bt .m{color:var(--mute);font-size:12px}.bt .mono{font-family:'JetBrains Mono',monospace;font-size:12px;white-space:nowrap}
 .info .sev{color:var(--mute)}
 .fd h3{font-size:19px;margin:0 0 6px;line-height:1.25}
 .fd p{margin:0 0 8px;max-width:78ch}
@@ -129,15 +136,18 @@ dialog textarea{width:100%;height:50vh;font:12px 'JetBrains Mono',monospace;back
 <header>
   <span class="brand">WARP diag explorer</span>
   <span class="src" id="src">No diag loaded</span>
-  <nav id="nav"><a href="#diagnose" data-v="diagnose">Diagnose</a><a href="#logs" data-v="logs">Logs</a><a href="#files" data-v="files">Files</a><a href="#facts" data-v="facts">Device</a></nav>
+  <nav id="nav"><a href="#diagnose" data-v="diagnose">Diagnose</a><a href="#logs" data-v="logs">Logs</a><a href="#files" data-v="files">Files</a><a href="#facts" data-v="facts">Device</a><a href="#batch" data-v="batch">Batch</a></nav>
   <label class="openb" for="pick">Open diag zip</label>
   <input type="file" id="pick" accept=".zip,.log,.txt,.json" multiple hidden>
+  <input type="file" id="bpick" accept=".zip" multiple hidden>
+  <input type="file" id="bdir" webkitdirectory hidden>
 </header>
 <main id="main">
   <section class="view" id="v-diagnose"></section>
   <section class="view" id="v-logs"></section>
   <section class="view" id="v-files"></section>
   <section class="view" id="v-facts"></section>
+  <section class="view" id="v-batch"></section>
 </main>
 <div class="drop" id="drop">Drop the warp-diag zip</div>
 <div class="tip" id="tip"></div>
@@ -151,6 +161,8 @@ const LVI={TRACE:0,VERBOSE:0,DEBUG:1,INFO:2,NOTICE:2,DEFAULT:2,WARN:3,WARNING:3,
 const RH=22;
 let D=null;
 const st={view:'diagnose',fam:null,lv:[false,true,true,true,true],idx:null,sel:-1,file:null,chart:null};
+const VIEWS=['diagnose','logs','files','facts','batch'];
+const B={rows:[],busy:false,stop:false,sort:'sev'};
 
 /* ---------- zip ---------- */
 async function inflate(u8){const s=new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return new Uint8Array(await new Response(s).arrayBuffer())}
@@ -248,6 +260,14 @@ const firstLast=(F,ix)=>ix.length?[F.t[ix[0]],F.t[ix[ix.length-1]]]:null;
 /* ---------- load ---------- */
 async function loadFiles(files,label){
   const pr=$('#prog');pr.style.transform='scaleX(.03)';
+  D=await analyse(files,label,p=>pr.style.transform='scaleX('+(.4+.55*p)+')');
+  st.fam=D.fams[0]?.name||null;st.idx=null;st.sel=-1;st.file=null;st.chart=(D.fams.find(x=>x.kind==='daemon')||D.fams[0])?.name||null;
+  pr.style.transform='scaleX(1)';setTimeout(()=>pr.style.transform='scaleX(0)',300);
+  $('#src').textContent=label+' · '+files.length+' files · '+(D.facts.platform||'unknown platform');
+  renderAll();
+}
+/* Builds the analysed diag without touching the screen. facts() and detect() read the global D, so it is set while they run and the caller decides what to keep. */
+async function analyse(files,label,onp){
   const tick=()=>new Promise(r=>setTimeout(r,0));
   const segs=files.map(f=>f.name.split('/'));
   if(segs.length>1&&segs.every(s=>s.length>1&&s[0]===segs[0][0]))files.forEach(f=>f.name=f.name.split('/').slice(1).join('/'));
@@ -255,25 +275,29 @@ async function loadFiles(files,label){
   const groups=new Map();
   for(const f of files){if(f.bin)continue;const k=famKey(f.name);if(!k)continue;if(!groups.has(k[0]))groups.set(k[0],[]);groups.get(k[0]).push({...f,ix:k[1]})}
   const fams=[];let gi=0;
-  for(const[base,parts]of groups){parts.sort((a,b)=>b.ix-a.ix);fams.push(await buildFam(base,parts,tick));gi++;pr.style.transform='scaleX('+(.4+.55*gi/groups.size)+')';await tick()}
+  for(const[base,parts]of groups){parts.sort((a,b)=>b.ix-a.ix);fams.push(await buildFam(base,parts,tick));gi++;if(onp)onp(gi/groups.size);await tick()}
   const order={daemon:0,gui:1,ipc:2,dns:3,stats:4,other:5};
   fams.sort((a,b)=>order[a.kind]-order[b.kind]||b.msg.length-a.msg.length);
+  const prev=D;
   D={label,files:files.sort((a,b)=>a.name.localeCompare(b.name)),byName,fams,famBy:new Map(fams.map(F=>[F.name,F]))};
-  D.facts=facts();D.findings=detect();
-  st.fam=fams[0]?.name||null;st.idx=null;st.sel=-1;st.file=null;st.chart=(fams.find(x=>x.kind==='daemon')||fams[0])?.name||null;
-  pr.style.transform='scaleX(1)';setTimeout(()=>pr.style.transform='scaleX(0)',300);
-  $('#src').textContent=label+' · '+files.length+' files · '+(D.facts.platform||'unknown platform');
-  renderAll();
+  const out=D;
+  try{out.facts=facts();out.findings=detect();out.head=headline()}finally{D=prev}
+  return out;
+}
+async function blobsToFiles(list,onp){
+  let files=[];
+  for(const f of list){
+    const buf=await f.arrayBuffer();
+    if(!buf.byteLength){files.push({name:f.name,size:0,bin:false,text:''});continue}
+    if(/\.zip$/i.test(f.name)||(buf.byteLength>=4&&new DataView(buf).getUint32(0,true)===0x04034b50))files=files.concat(await readZip(buf,async p=>{if(onp)onp(p)}));
+    else files.push({name:f.name,size:buf.byteLength,bin:false,text:new TextDecoder().decode(buf)});
+  }
+  return files;
 }
 async function openBlobs(list){
   try{
-    const pr=$('#prog');let files=[];
-    for(const f of list){
-      const buf=await f.arrayBuffer();
-      if(!buf.byteLength){files.push({name:f.name,size:0,bin:false,text:''});continue}
-      if(/\.zip$/i.test(f.name)||(buf.byteLength>=4&&new DataView(buf).getUint32(0,true)===0x04034b50))files=files.concat(await readZip(buf,async p=>{pr.style.transform='scaleX('+(.03+.37*p)+')'}));
-      else files.push({name:f.name,size:buf.byteLength,bin:false,text:new TextDecoder().decode(buf)});
-    }
+    const pr=$('#prog');
+    const files=await blobsToFiles(list,p=>pr.style.transform='scaleX('+(.03+.37*p)+')');
     await loadFiles(files,list.length===1?list[0].name:list.length+' files');
   }catch(err){$('#prog').style.transform='scaleX(0)';$('#v-diagnose').innerHTML='<div class="band"><div class="banner">Could not read that file: '+esc(err.message)+'</div></div>';go('diagnose')}
 }
@@ -528,7 +552,7 @@ function headline(){
   return['No obvious faults in this diag','Nothing matched the known failure patterns. Use the volume chart and the log filters to look at the time the user reported.'];
 }
 function renderDiagnose(){
-  const el=$('#v-diagnose');if(!D){el.innerHTML='<div class="band start"><h1>Drop a warp-diag zip to find out what went wrong</h1><p class="lede">Works with diags from Linux, Windows and macOS. Everything runs in this browser tab: nothing is uploaded or stored, and the page cannot make network requests.</p><div class="acts"><label class="openb" for="pick">Open diag zip</label><button id="loadsample" type="button">Try a sample diag</button></div><p class="hint">The sample is synthetic. It is modelled on a real incident, but every value in it is made up.</p></div>';return}
+  const el=$('#v-diagnose');if(!D){el.innerHTML='<div class="band start"><h1>Drop a warp-diag zip to find out what went wrong</h1><p class="lede">Works with diags from Linux, Windows and macOS. Everything runs in this browser tab: nothing is uploaded or stored, and the page cannot make network requests.</p><div class="acts"><label class="openb" for="pick">Open diag zip</label><button id="loadsample" type="button">Try a sample diag</button><a class="btnl" href="#batch">Analyse many diags</a></div><p class="hint">The sample is synthetic. It is modelled on a real incident, but every value in it is made up.</p></div>';return}
   const[h,l]=headline();const F=D.facts;const dm=D.fams.find(x=>x.kind==='daemon'&&x.msg.length);const storm=D.findings.find(x=>x.id==='ipc-storm');
   const nW=D.fams.reduce((a,X)=>a+X.lvc[3],0),nE=D.fams.reduce((a,X)=>a+X.lvc[4],0);
   const figs=[[F.version||'—','Client version'],[F.platform||'—','Platform'],[F.connected?'Connected':(F.status?'Not connected':'—'),'Status at collection',!!F.status&&!F.connected],[storm?nf(storm.peak)+'/s':'normal','Peak IPC requests',!!storm],[dm?dur(dm.t1-dm.t0):'—','Daemon log coverage'],[nf(nE)+' / '+nf(nW),'Errors / warnings']];
@@ -649,10 +673,68 @@ async function copy(t){try{await navigator.clipboard.writeText(t);return true}ca
 
 /* ---------- routing & events ---------- */
 function go(v){st.view=v;for(const s of document.querySelectorAll('.view'))s.classList.toggle('on',s.id==='v-'+v);for(const a of document.querySelectorAll('#nav a'))a.classList.toggle('on',a.dataset.v===v);if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);
-  if(v==='logs'){if(!$('#lv'))renderLogsShell();else paint()}if(v==='diagnose')drawChart();if(v==='files'&&!$('#fpre'))renderFiles()}
+  if(v==='logs'){if(!$('#lv'))renderLogsShell();else paint()}if(v==='diagnose')drawChart();if(v==='files'&&!$('#fpre'))renderFiles();if(v==='batch'&&!$('#bwrap'))renderBatch()}
+
+/* ---------- batch: analyse many diag zips, keep one summary row each ---------- */
+const SEVR={crit:0,warn:1,ok:2,info:3};
+function summarise(file,A){
+  const F=A.facts,dm=A.fams.find(x=>x.kind==='daemon'&&x.msg.length);
+  const pickF=s=>A.findings.filter(x=>x.sev===s).map(x=>({id:x.id,title:x.title}));
+  return{name:file.name,file,host:F.host||'',platform:F.platform||'',version:F.version||'',status:F.status||'',connected:!!F.connected,date:F.date||'',head:A.head[0],crit:pickF('crit'),warn:pickF('warn'),t0:dm?dm.t0:NaN,t1:dm?dm.t1:NaN,files:A.files.length};
+}
+async function runBatch(list){
+  const zips=[...list].filter(f=>/\.zip$/i.test(f.name));
+  if(!zips.length||B.busy)return;
+  B.busy=true;B.stop=false;go('batch');
+  const known=new Set(B.rows.map(r=>r.name+'|'+r.file.size));
+  for(let i=0;i<zips.length&&!B.stop;i++){
+    const f=zips[i];if(known.has(f.name+'|'+f.size))continue;
+    $('#bstat').textContent='Analysing '+(i+1)+' of '+zips.length+': '+f.name;
+    try{const files=await blobsToFiles([f]);const A=await analyse(files,f.name);B.rows.push(summarise(f,A))}
+    catch(err){B.rows.push({name:f.name,file:f,err:err.message||String(err),crit:[],warn:[]})}
+    paintBatch();await new Promise(r=>setTimeout(r,0));
+  }
+  B.busy=false;paintBatch();
+}
+function batchSorted(){const s=r=>r.err?-1:r.crit.length?0:r.warn.length?1:2;return B.rows.slice().sort((a,b)=>s(a)-s(b)||b.crit.length-a.crit.length||b.warn.length-a.warn.length||a.name.localeCompare(b.name))}
+function renderBatch(){
+  $('#v-batch').innerHTML='<div class="band" id="bwrap"><h1>Analyse many diags at once</h1><p class="lede">Select several warp-diag zips, or a folder of them. Each zip is analysed in this tab and only a summary row is kept, so dozens of diags fit in memory. Click a row to open that diag in full. Nothing is uploaded.</p><div class="acts"><label class="openb" for="bpick">Choose zips</label><label class="btnl" for="bdir">Choose a folder</label><span id="bacts"></span></div><p id="bstat" class="hint"></p><div id="btab"></div></div>';
+  paintBatch();
+}
+function paintBatch(){
+  if(!$('#bwrap'))return;
+  const R=batchSorted(),nc=R.filter(r=>r.crit.length).length,nw=R.filter(r=>!r.crit.length&&r.warn.length).length,ne=R.filter(r=>r.err).length;
+  $('#bacts').innerHTML=B.busy?'<button id="bstop" type="button">Stop</button>':R.length?'<button id="bcsv" type="button">Download CSV</button><button id="bcopy" type="button">Copy as Markdown</button><button id="bclear" type="button">Clear</button>':'';
+  if(!B.busy)$('#bstat').textContent=R.length?R.length+' diag'+(R.length>1?'s':'')+': '+nc+' with critical findings, '+nw+' with warnings only'+(ne?', '+ne+' unreadable':'')+'.':'';
+  if(!R.length){$('#btab').innerHTML='';return}
+  const lst=(a,cls,max)=>a.slice(0,max).map(x=>'<div class="'+cls+'">'+esc(x.title)+'</div>').join('')+(a.length>max?'<div class="m">+'+(a.length-max)+' more</div>':'');
+  $('#btab').innerHTML='<div class="bscroll"><table class="bt"><thead><tr><th>Result</th><th>Diag</th><th>Device</th><th>Client</th><th>Status</th><th>Headline and findings</th><th>Daemon logs (UTC)</th></tr></thead><tbody>'+R.map(r=>{const k=B.rows.indexOf(r);
+    if(r.err)return'<tr data-b="'+k+'"><td class="sev crit">Unreadable</td><td>'+esc(r.name)+'</td><td colspan="5">'+esc(r.err)+'</td></tr>';
+    const sv=r.crit.length?['crit','Critical']:r.warn.length?['warn','Warning']:['ok','OK'];
+    return'<tr data-b="'+k+'"><td class="sev '+sv[0]+'">'+sv[1]+'<small>'+r.crit.length+' crit · '+r.warn.length+' warn</small></td><td class="bn">'+esc(r.name)+'</td><td>'+esc(r.host||'—')+'<small>'+esc(r.platform||'')+'</small></td><td>'+esc(r.version||'—')+'</td><td>'+(r.connected?'Connected':esc((r.status||'—').slice(0,40)))+'</td><td><b>'+esc(r.head)+'</b>'+lst(r.crit.filter(x=>x.title!==r.head),'c',4)+lst(r.warn,'w',3)+'</td><td class="mono">'+(isFinite(r.t0)?dhm(r.t0)+'<small>to '+dhm(r.t1)+'</small>':'—')+'</td></tr>'}).join('')+'</tbody></table></div>';
+}
+function batchCsv(){
+  const q=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  const H=['file','result','host','platform','version','status_at_collection','headline','critical','warnings','daemon_log_start_utc','daemon_log_end_utc','error'];
+  return[H.join(',')].concat(batchSorted().map(r=>[r.name,r.err?'unreadable':r.crit.length?'critical':r.warn.length?'warning':'ok',r.host,r.platform,r.version,r.status,r.head,(r.crit||[]).map(x=>x.title).join(' | '),(r.warn||[]).map(x=>x.title).join(' | '),isFinite(r.t0)?iso(r.t0):'',isFinite(r.t1)?iso(r.t1):'',r.err||''].map(q).join(','))).join('\n');
+}
+function batchMd(){
+  const c=s=>String(s??'').replace(/\|/g,'\\|').replace(/\n/g,' ');
+  return['| Result | Diag | Device | Client | Headline | Findings |','|---|---|---|---|---|---|'].concat(batchSorted().map(r=>r.err?'| Unreadable | '+c(r.name)+' | | | '+c(r.err)+' | |':'| '+(r.crit.length?'Critical':r.warn.length?'Warning':'OK')+' | '+c(r.name)+' | '+c(r.host)+' '+c(r.platform)+' | '+c(r.version)+' | '+c(r.head)+' | '+c(r.crit.concat(r.warn).map(x=>x.title).join('; '))+' |')).join('\n');
+}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('#bstop,#bcsv,#bcopy,#bclear,tr[data-b]');if(!t)return;
+  if(t.id==='bstop'){B.stop=true;return}
+  if(t.id==='bclear'){B.rows=[];paintBatch();return}
+  if(t.id==='bcopy'){copy(batchMd()).then(ok=>{if(!ok)return;t.textContent='Copied';setTimeout(()=>t.textContent='Copy as Markdown',1500)});return}
+  if(t.id==='bcsv'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([batchCsv()],{type:'text/csv'}));a.download='warp-diag-batch-'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);return}
+  const r=B.rows[+t.dataset.b];if(r&&!B.busy)openBlobs([r.file]);
+});
+$('#bpick').addEventListener('change',e=>{if(e.target.files.length)runBatch(e.target.files);e.target.value=''});
+$('#bdir').addEventListener('change',e=>{if(e.target.files.length)runBatch(e.target.files);e.target.value=''});
 let firstLoad=true;
-function renderAll(){renderDiagnose();$('#v-logs').innerHTML='';$('#v-files').innerHTML='';renderFacts();const h=location.hash.slice(1);go(firstLoad&&['diagnose','logs','files','facts'].includes(h)?h:'diagnose');firstLoad=false;$('#main').scrollTop=0}
-addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(['diagnose','logs','files','facts'].includes(v))go(v)});
+function renderAll(){renderDiagnose();$('#v-logs').innerHTML='';$('#v-files').innerHTML='';renderFacts();const h=location.hash.slice(1);go(firstLoad&&VIEWS.includes(h)?h:'diagnose');firstLoad=false;$('#main').scrollTop=0}
+addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEWS.includes(v))go(v)});
 document.addEventListener('click',e=>{
   const t=e.target.closest('[data-fam],[data-l],[data-k],[data-j],[data-c],[data-file],[data-f],#copyrep');if(!t||!D)return;
   if(t.id==='copyrep'){copy(markdown()).then(ok=>{if(!ok)return;t.textContent='Copied';setTimeout(()=>t.textContent='Copy findings as Markdown',1500)});return}
@@ -668,7 +750,8 @@ document.addEventListener('click',e=>{
 $('#dlgc').onclick=()=>$('#dlg').close();
 $('#pick').addEventListener('change',e=>{if(e.target.files.length)openBlobs([...e.target.files]);e.target.value=''});
 let dc=0;addEventListener('dragenter',e=>{e.preventDefault();dc++;$('#drop').classList.add('on')});addEventListener('dragleave',()=>{if(--dc<=0){dc=0;$('#drop').classList.remove('on')}});addEventListener('dragover',e=>e.preventDefault());
-addEventListener('drop',e=>{e.preventDefault();dc=0;$('#drop').classList.remove('on');if(e.dataTransfer.files.length)openBlobs([...e.dataTransfer.files])});
+addEventListener('drop',e=>{e.preventDefault();dc=0;$('#drop').classList.remove('on');const fl=[...e.dataTransfer.files];if(!fl.length)return;const allZip=fl.every(f=>/\.zip$/i.test(f.name));
+  if(allZip&&(fl.length>1||st.view==='batch'))runBatch(fl);else openBlobs(fl)});
 
 /* ---------- synthetic sample ---------- */
 function sample(){
@@ -694,7 +777,7 @@ function sample(){
     f('warp-settings.txt','Merged configuration:\n(network policy)\tMode: WarpWithDnsOverHttps\n(network policy)\tWARP tunnel protocol: MASQUE\n(derived)\tAlways On: true\n'),f('warp-account.txt','Device ID: 00000000-0000-0000-0000-000000000000\nManaged: true\nAccount: Team { organization: "example-org" }\n'),
     f('daemon.1.log',A.join('\n')),f('daemon.log',B.join('\n')),f('desktop-svc-sample.log',G.join('\n')),f('network-health-stats.log',N.join('\n')),f('warp-dns-fallbacks.txt','192.0.2.53:53\n')];
 }
-window.wde={openBlobs,loadFiles,get D(){return D}};
+window.wde={openBlobs,loadFiles,runBatch,batchCsv,batchMd,B,get D(){return D}};
 document.addEventListener('click',e=>{if(!e.target.closest('#loadsample'))return;loadFiles(sample(),'sample-diag.zip (synthetic)').then(()=>{D.sample=true;renderDiagnose();go('diagnose')})});
 renderAll();
 }

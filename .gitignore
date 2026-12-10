@@ -1,5 +1,8 @@
 # Diags can hold device IDs, keys and internal hostnames: never commit one.
 *.zip
 fixtures/out/
+warp-diags/
+manifest.csv
+devices.txt
 .wrangler/
 node_modules/
