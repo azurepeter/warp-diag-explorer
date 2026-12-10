@@ -25,6 +25,13 @@ To collect diags remotely, use `tools/Invoke-WarpDiagCapture.ps1`. It uses the C
 4. poll until each finishes, then download every zip into a dated folder (default `~\warp-diags\`), plus a `manifest.csv`
 
 ```powershell
+# List devices connected in the last hour that can take a capture (starts nothing)
+./tools/Invoke-WarpDiagCapture.ps1 -AccountId <account-id> -ListEligible -Headers $headers | Format-Table
+
+# Pick 10 random Windows ones into devices.txt, review it, then capture
+./tools/Invoke-WarpDiagCapture.ps1 -AccountId <account-id> -ListEligible -Platform windows -Headers $headers |
+    Get-Random -Count 10 | Select-Object -ExpandProperty deviceName | Set-Content .\devices.txt
+
 # Preview what it would do
 ./tools/Invoke-WarpDiagCapture.ps1 -AccountId <account-id> -DeviceListPath .\devices.txt -WhatIf
 

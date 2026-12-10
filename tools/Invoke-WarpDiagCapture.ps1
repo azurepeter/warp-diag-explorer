@@ -38,12 +38,26 @@
 .PARAMETER TestAllRoutes
   Also run the client's "test all routes" check. Slower, and can slow the user's device while it runs.
 
+.PARAMETER ListEligible
+  Start nothing; return the devices connected in the last hour that can take a remote capture, as objects
+  (deviceName, personEmail, platform, version, status, lastSeen, ...). Filter with -Platform, include the
+  ones that can't with -IncludeIneligible, narrow with -Device <search text>. Scans up to -MaxDevices.
+
+.PARAMETER Platform
+  With -ListEligible: only devices whose platform contains this text, e.g. windows, mac, linux.
+
 .PARAMETER DownloadOnly
   Start nothing; download successful warp-diag captures created since -Since (for example ones started
   from the dashboard). Filtered by -Device / -DeviceListPath when given.
 
 .EXAMPLE
-  $ids = 'alice@example.com','LAPTOP-1234'
+  # Pick 10 random Windows devices seen in the last hour, review the list, then capture them
+  ./Invoke-WarpDiagCapture.ps1 -AccountId $production -ListEligible -Platform windows -Headers $headers |
+      Get-Random -Count 10 | Select-Object -ExpandProperty deviceName | Set-Content .\devices.txt
+  ./Invoke-WarpDiagCapture.ps1 -AccountId $production -DeviceListPath .\devices.txt -Headers $headers
+
+.EXAMPLE
+  $ids ='alice@example.com','LAPTOP-1234'
   ./Invoke-WarpDiagCapture.ps1 -AccountId $production -Device $ids -Headers $headers
 
 .EXAMPLE
@@ -64,7 +78,11 @@ param(
     [int]$PollSeconds = 30,
     [double]$TimeoutMinutes = 30,
     [switch]$DownloadOnly,
-    [datetime]$Since = (Get-Date).AddDays(-1)
+    [datetime]$Since = (Get-Date).AddDays(-1),
+    [switch]$ListEligible,
+    [string]$Platform,
+    [switch]$IncludeIneligible,
+    [int]$MaxDevices = 5000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -122,9 +140,9 @@ function Get-Items($r) {
     return @($r.result)
 }
 
-function Get-Paged([string]$Path, [hashtable]$Query) {
+function Get-Paged([string]$Path, [hashtable]$Query, [int]$Max = [int]::MaxValue) {
     $all = @(); $page = 1
-    while ($true) {
+    while ($all.Count -lt $Max) {
         $q = @{ page = $page; per_page = 50 }; if ($Query) { $Query.GetEnumerator() | ForEach-Object { $q[$_.Key] = $_.Value } }
         $r = Invoke-Cf -Path $Path -Query $q
         $items = @(Get-Items $r); $all += $items
@@ -142,6 +160,34 @@ function Get-Prop($o, [string[]]$names) {
 }
 
 function Get-SafeName([string]$s) { if (-not $s) { return 'device' }; return ($s -replace '[^\w\.-]+', '_').Trim('_') }
+
+# ---------- list mode: devices connected in the last hour ----------
+if ($ListEligible) {
+    $q = @{}; if ($Device) { $q.search = $Device[0] }
+    $found = @(Get-Paged '/devices' $q $MaxDevices)
+    if ($found.Count -gt $MaxDevices) {
+        Write-Warning "More than $MaxDevices devices are connected; only the first $MaxDevices were scanned. Raise -MaxDevices to scan more."
+        $found = @($found | Select-Object -First $MaxDevices)
+    }
+    $rows = $found | Where-Object { $IncludeIneligible -or (Get-Prop $_ 'eligible') } |
+        Where-Object { -not $Platform -or (Get-Prop $_ 'platform') -like "*$Platform*" } |
+        ForEach-Object {
+            [pscustomobject]@{
+                deviceName       = Get-Prop $_ 'deviceName'
+                personEmail      = Get-Prop $_ 'personEmail'
+                platform         = Get-Prop $_ 'platform'
+                version          = Get-Prop $_ 'version'
+                status           = Get-Prop $_ 'status'
+                lastSeen         = Get-Prop $_ 'timestamp'
+                eligible         = [bool](Get-Prop $_ 'eligible')
+                ineligibleReason = Get-Prop $_ 'ineligibleReason'
+                deviceId         = Get-Prop $_ 'deviceId'
+            }
+        }
+    $rows = @($rows)
+    Write-Host "$($rows.Count) device(s) connected in the last hour$(if ($Platform) { " on '$Platform'" })$(if (-not $IncludeIneligible) { ', eligible for remote capture' }) (scanned $($found.Count))."
+    return $rows
+}
 
 # ---------- inputs ----------
 $terms = @()
