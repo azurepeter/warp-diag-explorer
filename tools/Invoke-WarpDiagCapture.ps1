@@ -265,13 +265,27 @@ try {
     # ---------- download-only mode ----------
     if ($DownloadOnly) {
         $cmds = Get-Paged '' @{ command_type = 'warp-diag'; status = 'SUCCESS'; from = $Since.ToUniversalTime().ToString('o'); to = (Get-Date).ToUniversalTime().ToString('o') }
+        $total = $cmds.Count
+        # Capture records carry device_id and user_email but no device name, so resolve names to device IDs.
+        $names = @{}
         if ($terms) {
-            $cmds = @($cmds | Where-Object { $c = $_; $terms | Where-Object { $_ -ieq (Get-Prop $c 'user_email') -or $_ -ieq (Get-Prop $c 'device_id') } })
+            $keep = @{}
+            foreach ($t in $terms) {
+                $keep[$t.ToLower()] = $t
+                if ($t -notmatch '@') {
+                    foreach ($d in @(Get-Paged '/devices' @{ search = $t })) {
+                        if ((Get-Prop $d 'deviceName') -ieq $t) { $id = [string](Get-Prop $d 'deviceId'); $keep[$id.ToLower()] = $t; $names[$id] = Get-Prop $d 'deviceName' }
+                    }
+                }
+            }
+            $cmds = @($cmds | Where-Object { $keep.ContainsKey(([string](Get-Prop $_ 'user_email')).ToLower()) -or $keep.ContainsKey(([string](Get-Prop $_ 'device_id')).ToLower()) })
         }
-        Write-Host "$($cmds.Count) successful warp-diag capture(s) since $($Since.ToString('u'))."
+        Write-Host "$total successful warp-diag capture(s) since $($Since.ToString('u'))$(if ($terms) { "; $($cmds.Count) match the $($terms.Count) device(s)/user(s) given" })."
         foreach ($c in $cmds) {
-            try { $p = Save-Capture $c $c; Add-Row '' $c $c.id 'SUCCESS' (Split-Path $p -Leaf) 'downloaded' }
-            catch { Add-Row '' $c $c.id 'SUCCESS' '' ("download failed: " + $_.Exception.Message) }
+            $dev = [pscustomobject]@{ deviceName = $names[[string]$c.device_id]; device_id = $c.device_id; user_email = $c.user_email }
+            $term = if ($dev.deviceName) { $dev.deviceName } else { '' }
+            try { $p = Save-Capture $c $dev; Add-Row $term $dev $c.id 'SUCCESS' (Split-Path $p -Leaf) 'downloaded' }
+            catch { Add-Row $term $dev $c.id 'SUCCESS' '' ("download failed: " + $_.Exception.Message) }
         }
         return
     }
