@@ -1,8 +1,12 @@
 {
   "name": "warp-diag-explorer",
   "compatibility_date": "2026-12-01",
-  "workers_dev": true,
+  // Only the custom domain serves the app; it sits behind a Cloudflare Access hostname app.
+  "workers_dev": false,
   "preview_urls": false,
+  "routes": [
+    { "pattern": "warp-diag-explorer.newcombe.dev", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./public"
   }

@@ -37,3 +37,5 @@ To test with the synthetic diags:
 ## Deploy
 
 Workers Builds deploys every push to `main` (build command empty, deploy command `npx wrangler deploy`). Don't run `wrangler deploy` by hand under a different `name`, or you'll get a second Worker.
+
+The app is served only at `warp-diag-explorer.newcombe.dev`, which is set in `wrangler.jsonc`. That hostname is protected by a Cloudflare Access self-hosted app, which is managed in Zero Trust, not in this repo. `workers.dev` and preview URLs are switched off. If you add a hostname, protect it in Access before you deploy it.
