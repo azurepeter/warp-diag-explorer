@@ -1,0 +1,5 @@
+# Diags can hold device IDs, keys and internal hostnames: never commit one.
+*.zip
+fixtures/out/
+.wrangler/
+node_modules/

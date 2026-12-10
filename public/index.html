@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WARP diag explorer</title>
+<meta name="claude:search" content="A browser-only analyser for Cloudflare WARP (Cloudflare One Client) diagnostic zips from Linux, Windows and macOS. Drop a warp-diag zip and it lists likely problems with evidence and next steps, charts log volume per minute, and lets you filter merged daemon, GUI and DNS logs by level, text and time. Looks like a stark black, white and red departures board. Also known as a WARP log viewer or diag log explorer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, clinical, for an engineer in the middle of an incident
+   IDEA a station departures board: hanging timestamps, ruled rows, signal red for trouble
+   PICTURE per-minute log volume for the chosen log, incident windows shaded red, restarts marked
+   COLOUR white or #0e0e0e ground, black or white ink, signal red #e4002b critical, ochre warnings
+   TYPE Archivo expanded 800 for titles and figures + Archivo text; JetBrains Mono for log lines
+   LAYOUT laptop: verdict title with figure column, chart full width, findings board; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mute:light-dark(#5f5f5f,#a3a3a3);--rule:light-dark(#dcdcdc,#2c2c2c);--red:light-dark(#d4002a,#ff5566);--warn:light-dark(#9a5a00,#e3a54a);--ok:light-dark(#2f6b3a,#7cc48a);--panel:light-dark(#f4f4f4,#171717);--sel:light-dark(#ffe6ea,#3b141b);--bar:light-dark(#b9b9b9,#4a4a4a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column;border-top:6px solid var(--ink)}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:1px solid var(--ink);border-radius:2px;padding:0 14px;min-height:40px;cursor:pointer}
+button:hover{background:var(--panel)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+button.on{background:var(--ink);color:var(--bg)}
+input[type=text]{font-size:16px;border:1px solid var(--mute);border-radius:2px;padding:0 10px;min-height:40px;background:var(--bg);width:100%}
+a{color:inherit}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px max(3vw,16px);border-bottom:1px solid var(--ink)}
+.brand{font-weight:800;font-stretch:112%;font-size:20px;letter-spacing:-.02em;white-space:nowrap}
+.src{color:var(--mute);font-size:14px;flex:1 1 200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav{display:flex;gap:0;flex-wrap:wrap}
+nav a{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;text-decoration:none;border:1px solid var(--ink);margin-left:-1px;font-weight:600}
+nav a.on{background:var(--ink);color:var(--bg)}
+.openb{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--red);color:var(--red);font-weight:700;cursor:pointer;border-radius:2px}
+.openb:hover{background:var(--sel)}
+main{flex:1;overflow:auto;position:relative}
+.view{display:none}
+.view.on{display:block}
+.band{padding:clamp(18px,3vw,40px) max(3vw,16px)}
+.note{font-size:14px;color:var(--mute)}
+.banner{background:var(--sel);border-left:6px solid var(--red);padding:10px 14px;margin-bottom:18px;font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,340px);gap:24px 40px;align-items:start}
+h1{font-size:clamp(28px,3.6vw,46px);line-height:1.05;letter-spacing:-.02em;font-weight:800;font-stretch:108%;margin:0 0 12px;text-wrap:balance}
+h2{font-size:22px;font-weight:800;font-stretch:108%;margin:0 0 10px;letter-spacing:-.01em}
+.lede{font-size:17px;max-width:68ch;margin:0}
+.figs{border-top:3px solid var(--ink)}
+.fg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:baseline;border-bottom:1px solid var(--rule);padding:8px 0}
+.fg b{font-weight:800;font-stretch:112%;font-size:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fg span{font-size:14px;color:var(--mute)}
+.fg.crit b{color:var(--red)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:22px 0 8px;align-items:center}
+.chips button{min-height:34px;font-size:14px;padding:0 10px}
+.fig{position:relative;height:240px;border-top:3px solid var(--ink);border-bottom:1px solid var(--rule)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Archivo,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:7px 12px;white-space:nowrap;display:none;z-index:2}
+.board{border-top:3px solid var(--ink);margin-top:26px}
+.fd{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 24px;border-bottom:1px solid var(--rule);padding:16px 0}
+.sev{font-weight:800;font-stretch:112%;font-size:15px}
+.sev small{display:block;font-weight:400;font-stretch:100%;color:var(--mute);font-size:13px;white-space:nowrap}
+.crit .sev{color:var(--red)}
+.warn .sev{color:var(--warn)}
+.ok .sev{color:var(--ok)}
+.info .sev{color:var(--mute)}
+.fd h3{font-size:19px;margin:0 0 6px;line-height:1.25}
+.fd p{margin:0 0 8px;max-width:78ch}
+.fd ul{margin:6px 0 8px;padding-left:20px;max-width:78ch}
+.ev{font:13px/1.5 'JetBrains Mono',ui-monospace,monospace;background:var(--panel);padding:8px 10px;margin:8px 0;overflow-x:auto}
+.ev div{white-space:pre;cursor:pointer}
+.ev div:hover{color:var(--red)}
+.steps{border-left:3px solid var(--ink);padding-left:12px;margin-top:8px}
+.steps b{font-size:14px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.acts button{min-height:36px;font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{border-bottom:2px solid var(--ink);font-weight:700}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+code,.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
+#v-logs.on{display:grid;grid-template-columns:230px minmax(0,1fr);height:100%}
+.side{border-right:1px solid var(--ink);overflow:auto;padding:8px 0}
+.side a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:6px 12px;text-decoration:none;font-size:14px;border-left:4px solid transparent}
+.side a.on{border-left-color:var(--red);background:var(--panel);font-weight:700}
+.side a i{font-style:normal;color:var(--mute);font-variant-numeric:tabular-nums}
+.side h4{margin:12px 12px 4px;font-size:13px;color:var(--mute);font-weight:600}
+.lp{display:flex;flex-direction:column;min-height:0;height:100%}
+.bar{display:flex;flex-wrap:wrap;gap:6px 10px;padding:8px 12px;border-bottom:1px solid var(--rule);align-items:center}
+.bar .lvb{display:flex}
+.bar .lvb button{min-height:36px;font-size:13px;padding:0 8px;margin-left:-1px;border-radius:0}
+.bar label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.bar input[type=text]{min-height:36px;width:auto}
+#q-inc{width:min(260px,100%)}
+#q-exc{width:min(200px,100%)}
+#q-from,#q-to{width:14ch}
+.cnt{font-size:13px;color:var(--mute);margin-left:auto}
+.lv{flex:1;overflow:auto;position:relative;font:12.5px/22px 'JetBrains Mono',ui-monospace,monospace;outline:none}
+.lr{position:absolute;left:0;right:0;top:0}
+.r{display:grid;grid-template-columns:11.5em 4.5em clamp(8em,16vw,22em) minmax(0,1fr);gap:10px;height:22px;padding:0 12px;white-space:nowrap;cursor:pointer;border-bottom:1px solid transparent}
+.r span{overflow:hidden;text-overflow:ellipsis}
+.r:hover{background:var(--panel)}
+.r.s{background:var(--sel)}
+.r .c{color:var(--mute)}
+.l0 .v,.l1 .v{color:var(--mute)}
+.l3 .v{color:var(--warn);font-weight:600}
+.l4 .v,.l4 .m{color:var(--red);font-weight:600}
+.det{border-top:2px solid var(--ink);max-height:38%;overflow:auto;padding:8px 12px;font-size:14px}
+.det pre{font:12.5px/1.5 'JetBrains Mono',ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+#v-files.on{display:grid;grid-template-columns:260px minmax(0,1fr);height:100%}
+.fv{display:flex;flex-direction:column;min-height:0}
+.fv pre{flex:1;overflow:auto;margin:0;padding:10px 14px;font:12.5px/1.5 'JetBrains Mono',ui-monospace,monospace;white-space:pre}
+.drop{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 88%,transparent);border:6px dashed var(--red);display:none;align-items:center;justify-content:center;font-size:28px;font-weight:800;z-index:9}
+.drop.on{display:flex}
+.prog{position:fixed;left:0;top:0;height:6px;background:var(--red);width:100%;transform:scaleX(0);transform-origin:0 0;z-index:10;transition:transform .15s}
+.empty{padding:40px max(3vw,16px);color:var(--mute)}
+dialog{border:2px solid var(--ink);background:var(--bg);color:var(--ink);max-width:min(900px,92vw);width:100%}
+dialog textarea{width:100%;height:50vh;font:12px 'JetBrains Mono',monospace;background:var(--panel);color:var(--ink);border:0}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}#v-logs.on,#v-files.on{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.side{border-right:0;border-bottom:1px solid var(--ink);max-height:140px;display:flex;flex-wrap:wrap;padding:4px}.side h4{display:none}.side a{border-left:0;border-bottom:3px solid transparent}.side a.on{border-bottom-color:var(--red)}}
+@media(max-width:600px){.fd{grid-template-columns:minmax(0,1fr)}.r{grid-template-columns:7.5em 3.6em minmax(0,1fr)}.r .c{display:none}table{font-size:13px}th,td{padding:6px 4px}}
+@media(prefers-reduced-motion:reduce){.prog{transition:none}}
+</style>
+</head>
+<body>
+<div class="prog" id="prog"></div>
+<header>
+  <span class="brand">WARP diag explorer</span>
+  <span class="src" id="src">No diag loaded</span>
+  <nav id="nav"><a href="#diagnose" data-v="diagnose">Diagnose</a><a href="#logs" data-v="logs">Logs</a><a href="#files" data-v="files">Files</a><a href="#facts" data-v="facts">Device</a></nav>
+  <label class="openb" for="pick">Open diag zip</label>
+  <input type="file" id="pick" accept=".zip,.log,.txt,.json" multiple hidden>
+</header>
+<main id="main">
+  <section class="view" id="v-diagnose"></section>
+  <section class="view" id="v-logs"></section>
+  <section class="view" id="v-files"></section>
+  <section class="view" id="v-facts"></section>
+</main>
+<div class="drop" id="drop">Drop the warp-diag zip</div>
+<div class="tip" id="tip"></div>
+<dialog id="dlg"><p>Copy was blocked by the browser. Select all and copy this instead:</p><textarea id="dlgt" readonly></textarea><p><button id="dlgc">Close</button></p></dialog>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LV=['TRACE','DEBUG','INFO','WARN','ERROR'];
+const LVI={TRACE:0,VERBOSE:0,DEBUG:1,INFO:2,NOTICE:2,DEFAULT:2,WARN:3,WARNING:3,ERROR:4,ERR:4,FATAL:4,CRITICAL:4,FAULT:4};
+const RH=22;
+let D=null;
+const st={view:'diagnose',fam:null,lv:[false,true,true,true,true],idx:null,sel:-1,file:null,chart:null};
+
+/* ---------- zip ---------- */
+async function inflate(u8){const s=new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return new Uint8Array(await new Response(s).arrayBuffer())}
+async function readZip(buf,onp){
+  const dv=new DataView(buf),u8=new Uint8Array(buf),N=buf.byteLength;let e=-1;
+  for(let i=N-22;i>=Math.max(0,N-65557);i--){if(dv.getUint32(i,true)===0x06054b50){e=i;break}}
+  if(e<0)throw new Error('This is not a zip file.');
+  let n=dv.getUint16(e+10,true),cd=dv.getUint32(e+16,true);
+  if(cd===0xffffffff||n===0xffff){const l=e-20;if(l>=0&&dv.getUint32(l,true)===0x07064b50){const z=Number(dv.getBigUint64(l+8,true));n=Number(dv.getBigUint64(z+32,true));cd=Number(dv.getBigUint64(z+48,true))}}
+  const td=new TextDecoder('utf-8'),ents=[];let p=cd;
+  for(let k=0;k<n&&p+46<=N;k++){
+    if(dv.getUint32(p,true)!==0x02014b50)break;
+    const m=dv.getUint16(p+10,true);let cs=dv.getUint32(p+20,true),us=dv.getUint32(p+24,true);
+    const nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true);let lo=dv.getUint32(p+42,true);
+    const name=td.decode(u8.subarray(p+46,p+46+nl)).replace(/\\/g,'/');let x=p+46+nl;const xe=x+xl;
+    while(x+4<=xe){const id=dv.getUint16(x,true),sz=dv.getUint16(x+2,true);if(id===1){let q=x+4;if(us===0xffffffff){us=Number(dv.getBigUint64(q,true));q+=8}if(cs===0xffffffff){cs=Number(dv.getBigUint64(q,true));q+=8}if(lo===0xffffffff)lo=Number(dv.getBigUint64(q,true))}x+=4+sz}
+    p=xe+cl;if(!name.endsWith('/'))ents.push({name,m,cs,us,lo});
+  }
+  const total=ents.reduce((a,f)=>a+f.cs,0)||1;let done=0;const out=[];
+  for(const f of ents){
+    const ds=f.lo+30+dv.getUint16(f.lo+26,true)+dv.getUint16(f.lo+28,true);const raw=u8.subarray(ds,ds+f.cs);let data;
+    try{if(f.m===0)data=raw;else if(f.m===8)data=await inflate(raw);else{out.push({name:f.name,size:f.us,bin:true,text:'',note:'compression method '+f.m+' not supported'});continue}}
+    catch(err){out.push({name:f.name,size:f.us,bin:true,text:'',note:'could not decompress'});continue}
+    if(/\.zip$/i.test(f.name)){try{const inner=await readZip(data.slice().buffer);for(const g of inner){g.name=f.name.replace(/\.zip$/i,'')+'/'+g.name;out.push(g)}continue}catch{}}
+    const u16=data[0]===0xff&&data[1]===0xfe?'utf-16le':data[0]===0xfe&&data[1]===0xff?'utf-16be':'';
+    const bin=!u16&&data.subarray(0,2048).includes(0);
+    out.push({name:f.name,size:data.length,bin,text:bin?'':u16?new TextDecoder(u16).decode(data):td.decode(data)});
+    done+=f.cs;if(onp)await onp(done/total);
+  }
+  return out;
+}
+
+/* ---------- line parsing ---------- */
+const RE_TR=/^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\]?\s+\[?(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|NOTICE|VERBOSE|CRITICAL)\]?\s+(.*)$/i;
+const RE_BR=/^\[(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\]\s*\[(\w+)\]\s*\[(\d+)\]\s*(?:\(Memory: \d+ bytes\)\s*)?(.*)$/;
+const RE_MAC=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\s*\[(\w+)\]\[([^\]]*)\]\s?(.*)$/;
+const RE_NL=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\s+([\w:.\-]+):\s(.*)$/;
+const RE_TS=/^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\]?\s+(.*)$/;
+let tk='',tb=0;
+function ts(s,z){const k=s.slice(0,19);const zz=z&&z!=='Z'?z:'';if(k+zz!==tk){tk=k+zz;tb=Date.parse(k.replace(' ','T')+(zz?(zz.includes(':')?zz:zz.slice(0,3)+':'+zz.slice(3)):'Z'))}const f=s.slice(20);return tb+(f?Math.round(Number('0.'+f.slice(0,3).padEnd(3,'0'))*1000):0)}
+function splitLoc(r){
+  let i=0,sp='';
+  for(let g=0;g<6;g++){const m=/^[\w\-]+\{/.exec(r.slice(i,i+80));if(!m)break;let j=i+m[0].length,d=1;while(j<r.length&&d){const c=r.charCodeAt(j);if(c===123)d++;else if(c===125)d--;j++}if(d)break;if(r[j]!==':')break;j+=r[j+1]===' '?2:1;sp+=r.slice(i,j);i=j}
+  const m=/^([\w\-]+(?:::[\w\-]+)*)\]?:?\s/.exec(r.slice(i,i+140));
+  if(m&&(m[1].includes('::')||/^[\w\-]+\]?:\s/.test(r.slice(i,i+140))))return[m[1],r.slice(i+m[0].length),sp];
+  return['',r.slice(i),sp];
+}
+function parseJson(l){try{const o=JSON.parse(l);const T=o.timestamp||o.time||o.ts;if(!T)return null;const f=o.fields||{};const msg=(f.message??o.message??o.msg??'')+' '+Object.entries(f).filter(([k])=>k!=='message').map(([k,v])=>k+'='+(typeof v==='string'?v:JSON.stringify(v))).join(' ');const mm=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?/.exec(T);if(!mm)return null;return[mm[1],mm[2],String(o.level||'INFO').toUpperCase(),o.target||'',msg.trim()]}catch{return null}}
+function famKey(name){if(/(^|\/)snapshots\//i.test(name)||!/\.log$/i.test(name))return null;let m=/^(.*?)\.(\d+)\.log$/i.exec(name);if(m)return[m[1],+m[2]];m=/^(.*?)\.log\.(\d+)$/i.exec(name);if(m)return[m[1],+m[2]];return[name.replace(/\.log$/i,''),0]}
+function kindOf(b){b=b.toLowerCase().split('/').pop();if(b==='daemon')return'daemon';if(/gui|desktop-svc|taskbar|launcher|cloudflare warp/.test(b))return'gui';if(/^ipc/.test(b))return'ipc';if(/dns/.test(b))return'dns';if(/stats|health/.test(b))return'stats';return'other'}
+async function buildFam(base,parts,tick){
+  const F={name:base,kind:kindOf(base),files:parts.map(p=>p.name),t:[],lv:[],loc:[],msg:[],sp:[],src:[],min:new Map(),bytes:0};
+  for(let fi=0;fi<parts.length;fi++){
+    const txt=parts[fi].text;F.bytes+=parts[fi].size;let a=0,lines=0;
+    while(a<txt.length){
+      let b=txt.indexOf('\n',a);if(b<0)b=txt.length;let l=txt.slice(a,b);a=b+1;if(l.endsWith('\r'))l=l.slice(0,-1);if(!l.trim())continue;
+      let m,T,Z,L,loc='',msg,sp='';const c0=l.charCodeAt(0);
+      if(c0===91&&(m=RE_BR.exec(l))){T=m[1];Z=m[2];L=m[3];loc='pid '+m[4];msg=m[5]}
+      else if((m=RE_TR.exec(l))){T=m[1];Z=m[2];L=m[3];[loc,msg,sp]=splitLoc(m[4])}
+      else if((m=RE_MAC.exec(l))){T=m[1];Z=m[2];L=m[3];loc=m[4];msg=m[5]}
+      else if(c0===123&&(m=parseJson(l))){[T,Z,L,loc,msg]=m}
+      else if((m=RE_NL.exec(l))){T=m[1];Z=m[2];L='INFO';loc=m[3];msg=m[4]}
+      else if((m=RE_TS.exec(l))){T=m[1];Z=m[2];L='INFO';msg=m[3]}
+      const n=F.msg.length;
+      if(T===undefined){if(n&&F.src[n-1]===fi){F.msg[n-1]+='\n'+l;continue}F.t.push(n?F.t[n-1]:NaN);F.lv.push(2);F.loc.push('');F.msg.push(l);F.sp.push('');F.src.push(fi);continue}
+      const t=ts(T.replace(',','.'),Z);const lv=LVI[L.toUpperCase()]??2;
+      F.t.push(t);F.lv.push(lv);F.loc.push(loc);F.msg.push(msg);F.sp.push(sp);F.src.push(fi);
+      if(!isFinite(t))continue;
+      const k=Math.floor(t/60000);let h=F.min.get(k);if(!h){h=[0,0,0];F.min.set(k,h)}h[0]++;if(lv===3)h[1]++;else if(lv===4)h[2]++;
+      if(++lines%40000===0&&tick)await tick();
+    }
+  }
+  let t0=Infinity,t1=-Infinity;for(const t of F.t){if(t<t0)t0=t;if(t>t1)t1=t}F.t0=t0;F.t1=t1;
+  F.lvc=[0,0,0,0,0];for(const v of F.lv)F.lvc[v]++;
+  return F;
+}
+
+/* ---------- helpers ---------- */
+const iso=t=>isFinite(t)?new Date(t).toISOString():'';
+const hms=t=>isFinite(t)?iso(t).slice(11,19):'—';
+const dhm=t=>isFinite(t)?iso(t).slice(0,16).replace('T',' '):'—';
+const tcell=(t,multi)=>isFinite(t)?(multi?iso(t).slice(5,23).replace('T',' '):iso(t).slice(11,23)):'';
+const dur=ms=>{if(!isFinite(ms))return'—';const s=Math.round(ms/1000);if(s<120)return s+' s';const m=Math.round(s/60);if(m<120)return m+' min';const h=m/60;if(h<48)return h.toFixed(1)+' h';return(h/24).toFixed(1)+' days'};
+const mb=b=>(b/1048576).toFixed(b<1048576?2:1)+' MB';
+const nf=n=>Number(n).toLocaleString('en-GB');
+const norm=s=>s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,'‹id›').replace(/\b0x[0-9a-f]+\b/gi,'‹hex›').replace(/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g,'‹ip›').replace(/\b[0-9a-f]{16,}\b/gi,'‹hex›').replace(/\d+(\.\d+)?/g,'#').slice(0,170);
+function stdoutOf(t){if(!t)return'';let m;if(t.includes('==== Command')){m=/stdout\s*\n-+\n([\s\S]*?)\n\s*\n\s*stderr/.exec(t);return(m?m[1]:t).trim()}if((m=/^\s*stdout:\s*\n([\s\S]*?)\n\s*stderr:/.exec(t)))return m[1].trim();return t.trim()}
+const pick=v=>v&&typeof v==='object'&&!Array.isArray(v)?(v.Ok??v.Some??Object.values(v)[0]):v;
+function file(...names){if(!D)return null;for(const n of names){const f=D.byName.get(n.toLowerCase());if(f)return f}return null}
+const txt=(...n)=>file(...n)?.text||'';
+function grep(F,re,max=1e9){const out=[];if(!F)return out;for(let i=0;i<F.msg.length&&out.length<max;i++)if(re.test(F.msg[i]))out.push(i);return out}
+const evl=(F,i)=>({fam:F.name,i,t:F.t[i],text:(isFinite(F.t[i])?iso(F.t[i]).slice(11,23)+' ':'')+LV[F.lv[i]].padEnd(5)+' '+(F.loc[i]?F.loc[i]+': ':'')+F.msg[i].split('\n')[0].slice(0,260)});
+const firstLast=(F,ix)=>ix.length?[F.t[ix[0]],F.t[ix[ix.length-1]]]:null;
+
+/* ---------- load ---------- */
+async function loadFiles(files,label){
+  const pr=$('#prog');pr.style.transform='scaleX(.03)';
+  const tick=()=>new Promise(r=>setTimeout(r,0));
+  const segs=files.map(f=>f.name.split('/'));
+  if(segs.length>1&&segs.every(s=>s.length>1&&s[0]===segs[0][0]))files.forEach(f=>f.name=f.name.split('/').slice(1).join('/'));
+  const byName=new Map();for(const f of files){byName.set(f.name.toLowerCase(),f);const b=f.name.split('/').pop().toLowerCase();if(!byName.has(b))byName.set(b,f)}
+  const groups=new Map();
+  for(const f of files){if(f.bin)continue;const k=famKey(f.name);if(!k)continue;if(!groups.has(k[0]))groups.set(k[0],[]);groups.get(k[0]).push({...f,ix:k[1]})}
+  const fams=[];let gi=0;
+  for(const[base,parts]of groups){parts.sort((a,b)=>b.ix-a.ix);fams.push(await buildFam(base,parts,tick));gi++;pr.style.transform='scaleX('+(.4+.55*gi/groups.size)+')';await tick()}
+  const order={daemon:0,gui:1,ipc:2,dns:3,stats:4,other:5};
+  fams.sort((a,b)=>order[a.kind]-order[b.kind]||b.msg.length-a.msg.length);
+  D={label,files:files.sort((a,b)=>a.name.localeCompare(b.name)),byName,fams,famBy:new Map(fams.map(F=>[F.name,F]))};
+  D.facts=facts();D.findings=detect();
+  st.fam=fams[0]?.name||null;st.idx=null;st.sel=-1;st.file=null;st.chart=(fams.find(x=>x.kind==='daemon')||fams[0])?.name||null;
+  pr.style.transform='scaleX(1)';setTimeout(()=>pr.style.transform='scaleX(0)',300);
+  $('#src').textContent=label+' · '+files.length+' files · '+(D.facts.platform||'unknown platform');
+  renderAll();
+}
+async function openBlobs(list){
+  try{
+    const pr=$('#prog');let files=[];
+    for(const f of list){
+      const buf=await f.arrayBuffer();
+      if(!buf.byteLength){files.push({name:f.name,size:0,bin:false,text:''});continue}
+      if(/\.zip$/i.test(f.name)||(buf.byteLength>=4&&new DataView(buf).getUint32(0,true)===0x04034b50))files=files.concat(await readZip(buf,async p=>{pr.style.transform='scaleX('+(.03+.37*p)+')'}));
+      else files.push({name:f.name,size:buf.byteLength,bin:false,text:new TextDecoder().decode(buf)});
+    }
+    await loadFiles(files,list.length===1?list[0].name:list.length+' files');
+  }catch(err){$('#prog').style.transform='scaleX(0)';$('#v-diagnose').innerHTML='<div class="band"><div class="banner">Could not read that file: '+esc(err.message)+'</div></div>';go('diagnose')}
+}
+
+/* ---------- device facts ---------- */
+function facts(){
+  const f={};
+  const plat=(txt('platform.txt').trim()||'').toLowerCase();
+  f.platform=/mac|darwin/.test(plat)?'macOS':/win/.test(plat)?'Windows':/linux/.test(plat)?'Linux':file('sw-vers.txt','scutil-dns.txt')?'macOS':file('ipconfig.txt','msi-installer.log','v4interfaces.txt')?'Windows':file('lsb-release.txt','resolvectl-status.txt')?'Linux':plat||'';
+  const v=txt('version.txt');f.version=(/Version:\s*(\S+)/.exec(v)||/(\d{4}\.\d+\.\d+(?:\.\d+)?)/.exec(v)||[])[1]||'';
+  f.status=txt('warp-status.txt').trim().split('\n')[0];f.connected=/\bConnected\b/.test(f.status)&&!/Disconnected/i.test(f.status);
+  f.date=(txt('date.txt').trim().split('\n').filter(Boolean).pop()||'');
+  f.host=stdoutOf(txt('hostname.txt')).split('\n')[0]||'';
+  try{const s=JSON.parse(txt('sysinfo.json')||'{}');f.uptime=+pick(s.uptime)||0;f.os=String(pick(s.long_os_version)||pick(s.os_version)||'');f.kernel=String(pick(s.kernel_version)||'');f.mem=+pick(s.total_memory)||0;if(!f.host)f.host=String(pick(s.host_name)||'');f.cpu=s.cpus?.[0]?.brand||''}catch{}
+  if(!f.os){const o=txt('os-release.txt');f.os=(/PRETTY_NAME="?([^"\n]+)/.exec(o)||[])[1]||stdoutOf(txt('sw-vers.txt')).replace(/\s+/g,' ')}
+  const set=txt('warp-settings.txt');const gs=re=>((re.exec(set)||[])[1]||'').trim();
+  f.mode=gs(/\tMode:\s*(.+)/)||gs(/Mode:\s*(.+)/);const MM={WarpWithDnsOverHttps:'Traffic and DNS',DnsOverHttps:'DNS only',TunnelOnly:'Traffic only',WarpProxy:'Local proxy',PostureOnly:'Posture only',WarpWithDnsOverTls:'Traffic and DNS (DoT)',DnsOverTls:'DNS only (DoT)'};if(MM[f.mode])f.mode+=' ('+MM[f.mode]+')';f.proto=gs(/tunnel protocol:\s*(.+)/i);f.always=gs(/Always On:\s*(.+)/);f.profile=gs(/Profile ID:\s*(.+)/);f.allowUpd=gs(/Allow Updates:\s*(.+)/);
+  const acc=txt('warp-account.txt');f.org=(/organization:\s*"([^"]+)"/.exec(acc)||[])[1]||'';f.device=(/Device ID:\s*(\S+)/.exec(acc)||[])[1]||'';f.managed=(/Managed:\s*(\S+)/.exec(acc)||[])[1]||'';
+  try{const n=JSON.parse(txt('warp-network.txt')||'{}');const i=n.v4_iface||n.v6_iface;if(i){const k=i.kind&&typeof i.kind==='object'?Object.keys(i.kind)[0]:i.kind;f.iface=i.name+' '+i.addr+(k?' ('+k+')':'');f.gw=i.gateway||''}f.dns=(n.dns_servers||[]).map(d=>d.address).join(', ')}catch{}
+  f.tz=stdoutOf(txt('timezone.txt')).split('\n')[0];
+  return f;
+}
+
+/* ---------- detectors ---------- */
+function detect(){
+  const out=[],add=x=>out.push(x),F=D.facts;
+  const dm=D.fams.find(x=>x.kind==='daemon'&&x.msg.length);const guiFams=D.fams.filter(x=>x.kind==='gui'||x.kind==='ipc');
+  const all=D.fams;
+  const plat=F.platform;
+  const multi=dm&&dm.t1-dm.t0>864e5;
+
+  // daemon starts and upgrades
+  const starts=[];
+  if(dm)for(let i=0;i<dm.msg.length;i++){const m=dm.msg[i];if(/^Starting WarpService\b|^WARP daemon starting|^Starting warp[- ]svc/i.test(m)){let v='';for(let j=i;j<Math.min(i+60,dm.msg.length);j++){const mm=/^Version:\s*(\S+)/.exec(dm.msg[j])||/\bversion[=:]\s*"?(\d{4}\.\d+\.\d+(?:\.\d+)?)/i.exec(dm.msg[j]);if(mm){v=mm[1];break}}starts.push({i,t:dm.t[i],pid:(/pid=(\d+)/.exec(m)||[])[1]||'',v,prev:i>0?dm.t[i-1]:NaN})}}
+
+  // 1. GUI running from a replaced binary / GUI vs daemon version
+  const del=new Map();
+  for(const X of all)for(let i=0;i<X.msg.length;i++){const m=X.msg[i];if(m.includes('(deleted)')){const r=/process_name:\s*"([^"]*?)\s*\(deleted\)"/.exec(m);if(!r)continue;const pid=(/pid:\s*(\d+)/.exec(m)||[])[1]||'?';let e=del.get(pid);if(!e){e={pid,bin:r[1],n:0,first:X.t[i],last:X.t[i],ev:evl(X,i)};del.set(pid,e)}e.n++;e.last=X.t[i]}}
+  // newest GUI version per app process, and when that process was last heard from
+  const gp=new Map();const pidOf=(X,i)=>{const l=X.loc[i];const m=/^pid (\d+)/.exec(l)||/^(\d+)\./.exec(l);return X.name+'#'+(m?m[1]:'')};
+  for(const X of guiFams)for(let i=0;i<X.msg.length;i++){const k=pidOf(X,i);let e=gp.get(k);if(!e){e={v:'',vt:NaN,last:X.t[i]};gp.set(k,e)}if(isFinite(X.t[i]))e.last=X.t[i];const r=/(?:VersionInfo: version=|\bApp version[:= ]+|\bapp_version=)(\d{4}\.\d{1,2}\.\d{1,5}(?:\.\d+)?)/i.exec(X.msg[i]);if(r){e.v=r[1];e.vt=X.t[i]}}
+  const otherGui=[...new Set([...gp.values()].filter(e=>e.v&&(starts.length?starts.some(s=>s.v&&s.v!==e.v&&e.last>s.t):F.version&&e.v!==F.version)).map(e=>e.v))];
+  if(del.size){
+    const e=[...del.values()].sort((a,b)=>b.n-a.n)[0];
+    add({sev:'crit',id:'stale-gui',title:'The client app was still running an old build that had been deleted from disk',when:[e.first,e.last],
+      body:['The daemon recorded '+nf(e.n)+' connections from '+(del.size>1?del.size+' processes':'process '+e.pid)+' running '+e.bin+' (deleted). On Linux, "(deleted)" means the program file was replaced while the program kept running. That happens when the package is upgraded and the running app isn’t restarted.',
+        'The diag was collected on '+(F.version||'an unknown version')+'. An old app talking to a newer daemon can misread its replies, show "Unable to Connect / IPC error", and retry over and over.'+(otherGui.length?' The GUI logs also report version '+otherGui.join(', ')+'.':'')],
+      ev:[e.ev],steps:['Find the upgrade time: grep cloudflare-warp /var/log/dpkg.log /var/log/apt/history.log (or the unattended-upgrades log).','After any upgrade, restart the app as well as the service: pkill -f warp-taskbar, then start "Cloudflare One Client" again.','If upgrades are pushed automatically, add a post-install step that restarts the user app.'],
+      jump:{fam:dm?dm.name:all[0].name,q:'(deleted)'},span:[e.first,e.last]});
+  }else if(otherGui.length){
+    add({sev:'warn',id:'gui-ver',title:'The app and the daemon report different versions',body:['GUI logs report '+otherGui.join(', ')+' while the daemon is '+F.version+'. A mismatch usually follows an upgrade where the app wasn’t restarted.'],ev:[],steps:['Restart the client app after upgrades.','Check the install history (see below) for when the upgrade happened.'],jump:{fam:guiFams[0]?.name,q:otherGui[0]}});
+  }
+
+  // 2. IPC request storm
+  if(dm){
+    const sec=new Map(),types=new Map();let tot=0,quota=0,bq=0,disc=0,qi=-1;
+    for(let i=0;i<dm.msg.length;i++){const m=dm.msg[i];
+      if(m.startsWith('Ipc request:')){const s=Math.floor(dm.t[i]/1000);sec.set(s,(sec.get(s)||0)+1);tot++}
+      else if(m.includes('exceeded in-flight request quota')){quota++;if(qi<0)qi=i}
+      else if(m.includes('broadcast queue full'))bq++;
+      else if(m.includes('disconnected before response'))disc++;}
+    let peak=0,peakS=0;for(const[s,c]of sec)if(c>peak){peak=c;peakS=s}
+    const hot=[...sec].filter(([,c])=>c>=30).map(([s])=>s).sort((a,b)=>a-b);
+    let cl=[];for(const s of hot){const c=cl[cl.length-1];if(c&&s-c[1]<=30){c[1]=s;c[2]++}else cl.push([s,s,1])}
+    cl=cl.filter(c=>c[2]>=5);
+    if(!cl.length&&(peak>=100||quota>0)){if(peak)cl=[[peakS,peakS,1]];else if(qi>=0&&isFinite(dm.t[qi])){const s=Math.floor(dm.t[qi]/1000);cl=[[s,s,1]]}}
+    if(cl.length){
+      const w=[cl[0][0]*1000,cl[cl.length-1][1]*1000+999];
+      const bursts=cl.map(c=>[c[0]*1000,c[1]*1000+999]);
+      const between=starts.filter(s=>bursts.some((b,j)=>j>0&&s.t>bursts[j-1][1]&&s.t<b[0]+1000)).map(s=>{const nb=bursts.find(b=>b[0]>=s.t-1000);return'The service restarted at '+hms(s.t)+' and the flood came back '+dur(nb[0]-s.t)+' later, so restarting the service didn’t help: the requests come from the app.'});
+      for(let i=0;i<dm.msg.length;i++){const t=dm.t[i];if(t<w[0]||t>w[1])continue;const m=dm.msg[i];if(m.startsWith('Ipc request:')){const ty=(m.split('; ').pop()||'').split(/[\s({]/)[0];types.set(ty,(types.get(ty)||0)+1)}}
+      let inW=0,mins=new Map();for(const[s,c]of sec){if(bursts.some(b=>s*1000>=b[0]&&s*1000<=b[1]))inW+=c;else{const k=Math.floor(s/60);mins.set(k,(mins.get(k)||0)+c)}}
+      const base=[...mins.values()].sort((a,b)=>a-b);const med=base.length?base[Math.floor(base.length/2)]:0;
+      const top=[...types].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k,v])=>k+' ×'+nf(v)).join(', ');
+      add({sev:peak>=100||quota>0?'crit':'warn',id:'ipc-storm',title:'The app flooded the daemon with requests: '+nf(peak)+' a second at peak',when:w,
+        body:[nf(inW)+' requests between '+hms(w[0])+' and '+hms(w[1])+' UTC'+(bursts.length>1?' in '+bursts.length+' bursts ('+bursts.map(b=>hms(b[0])+'–'+hms(b[1])).join(', ')+')':' ('+dur(w[1]-w[0])+')')+'. '+between.join(' ')+' Outside those windows the median is about '+nf(med)+' a minute.'+(quota?' The daemon rejected '+nf(quota)+' requests for going over its in-flight limit':'')+(bq?', dropped '+nf(bq)+' status broadcasts':'')+(disc?', and saw '+nf(disc)+' requests abandoned by the app before it could reply':'')+'.',
+          'Most requested: '+top+'. A loop like this keeps the app redrawing and reopening its window, which is what grabs the keyboard and mouse.'],
+        ev:qi>=0?[evl(dm,qi)]:[],steps:['Note which app process sent them (see the finding about the old build, if present).','Restart the client app; if it starts again straight away, collect a fresh diag at once, because rotation overwrites logs within minutes.'],
+        jump:{fam:dm.name,t0:w[0],t1:w[1],q:''},spans:bursts,peak});
+    }
+  }
+
+  // 3. log churn (lost history)
+  for(const X of all){if(X.files.length<2||!isFinite(X.t0))continue;const span=X.t1-X.t0;
+    if(X.bytes>15*1048576&&span<6*36e5){
+      const tl=new Map();for(let i=0;i<X.msg.length;i++){const k=X.loc[i]+' '+norm(X.msg[i].split('\n')[0]).slice(0,50);tl.set(k,(tl.get(k)||0)+1)}
+      const[tk1,tc]=[...tl].sort((a,b)=>b[1]-a[1])[0];
+      add({sev:X.kind==='daemon'?'warn':'info',id:'churn-'+X.name,title:X.name+' logs only cover '+dur(span)+'; anything earlier was overwritten',when:[X.t0,X.t1],
+        body:[X.files.length+' files, '+mb(X.bytes)+', from '+dhm(X.t0)+' to '+dhm(X.t1)+' UTC. The client keeps 4 files of up to 10 MB each, so a burst of logging pushes older history out.',
+          'Biggest source: '+tk1.trim()+' ('+Math.round(100*tc/X.msg.length)+'% of lines).'+(X.kind==='daemon'?' Whatever started the problem probably happened before '+hms(X.t0)+' and is no longer in this diag.':'')],
+        ev:[],steps:X.kind==='daemon'?['Collect warp-diag as soon as a problem happens, not afterwards.',plat==='Windows'?'On Windows, check msi-installer.log and Event Viewer (Application, source MsiInstaller) for what happened before.':plat==='macOS'?'On macOS, check /Library/Receipts/InstallHistory.plist and the system log for the earlier period.':'On Linux, the journal may hold more: journalctl -u warp-svc --since "-6h".']:[],
+        jump:{fam:X.name,q:''}});
+    }}
+
+  // 4. daemon restarts, gaps, upgrades
+  if(starts.length){
+    const vs=[...new Set(starts.map(s=>s.v).filter(Boolean))];
+    const stops=grep(dm,/^Service stopped\b|^Dropping WarpService|panicked at|Received (SIGTERM|SIGINT|signal)|^(WARP )?service (is )?stopping/i);
+    let crashes=0;
+    const desc=starts.map((s,k)=>{const from=k?starts[k-1].i:-1;const sp=stops.filter(i=>i>from&&i<s.i);let how='';
+      if(!isFinite(s.prev))how='first start in these logs';
+      else if(sp.some(i=>/panicked/.test(dm.msg[i]))){how='after a crash (panic)';crashes++}
+      else if(sp.length){const last=dm.msg[sp[sp.length-1]];const code=(/exit_code=(.+)$/.exec(last)||[])[1];how='after a clean stop at '+hms(dm.t[sp[sp.length-1]])+(code&&!/^Ok/.test(code)?' with exit code '+code:'')+', down '+dur(s.t-dm.t[sp[sp.length-1]])}
+      else{how='with no stop logged first (killed, crashed, or the machine lost power), logs silent for '+dur(s.t-s.prev);crashes++}
+      return hms(s.t)+(multi?' on '+iso(s.t).slice(0,10):'')+', pid '+s.pid+(s.v?', '+s.v:'')+': '+how});
+    const downs=starts.filter(s=>isFinite(s.prev)&&s.t-s.prev>20e3);
+    add({sev:crashes?'warn':starts.length>1?'info':'info',id:'restarts',title:'The WARP service started '+starts.length+(starts.length>1?' times':' time')+' in these logs'+(vs.length>1?', on '+vs.length+' different versions':''),when:[starts[0].t,starts[starts.length-1].t],
+      body:[desc.join('. ')+'.',
+        (vs.length>1?'The version changed between starts, so the client was upgraded during this period.':'Same version at every start, so there was no daemon upgrade inside this window.')+(stops.length&&!crashes&&starts.length>1?' Clean stops mean something stopped the service on purpose: a person, a script, or an installer.':'')],
+      ev:starts.slice(0,4).map(s=>evl(dm,s.i)),steps:crashes?['A start with no stop before it usually means a crash or a kill. Look at the last lines before the gap for a panic or out-of-memory kill (Linux: journalctl -k | grep -i oom).']:[],
+      jump:{fam:dm.name,q:'Starting WarpService|Service stopped'},marks:starts.map(s=>({t:s.t,l:'start'})),spans:downs.map(s=>[s.prev,s.t])});
+  }
+
+  // 5. GUI trouble
+  for(const X of guiFams){
+    const boot=grep(X,/Bootstrap failed|Error initializing client/i),nod=grep(X,/DaemonNotRunning|daemon (still )?not available|Error creating IPC client|Failed to connect to (the )?daemon|IPC error|IpcError|Connection refused/i);
+    const vis=grep(X,/Window visibility changed|showWindow: START|hideWindow: START|window (shown|hidden)/i);
+    let flap=0,fw=null;for(let a=0,b=0;b<vis.length;b++){while(X.t[vis[b]]-X.t[vis[a]]>60e3)a++;if(b-a+1>flap){flap=b-a+1;fw=[X.t[vis[a]],X.t[vis[b]]]}}
+    const pids=new Set(X.loc.filter(l=>/^pid /.test(l)));
+    if(boot.length>=2||nod.length>=5||flap>=6){
+      add({sev:flap>=6||boot.length>=5?'warn':'info',id:'gui-'+X.name,title:'The app ('+X.name+') kept failing to talk to the daemon'+(flap>=6?' and kept showing and hiding its window':''),when:firstLast(X,boot.concat(nod).sort((a,b)=>a-b)),
+        body:[nf(boot.length)+' start-up failures, '+nf(nod.length)+' "daemon not available" or IPC errors'+(vis.length?', '+nf(vis.length)+' window show/hide events (up to '+flap+' in one minute)':'')+(pids.size>1?'. '+pids.size+' app processes appear ('+[...pids].join(', ')+'), so the app was restarted':'')+'.',
+          'Each show/hide can take keyboard focus. If the daemon is stopped or upgraded under a running app, the app loops like this until it’s restarted.'],
+        ev:boot.slice(0,2).concat(nod.slice(0,2)).map(i=>evl(X,i)),steps:['Line this up with the daemon start times above.','If the window keeps stealing focus, quit the app (kill warp-taskbar on Linux, quit from the menu bar on macOS, Task Manager on Windows), then restart it.'],
+        jump:{fam:X.name,q:'Bootstrap failed|IPC|visibility'},span:fw||undefined});
+    }
+  }
+
+  // 6. status at collection
+  if(F.status){
+    if(!/Disconnected|Err/i.test(F.status)&&!F.connected){const s=(/Ok\((\w+)/.exec(F.status)||[])[1]||F.status;add({sev:'warn',id:'status',title:'The client was "'+s+'" (not connected) when the diag was taken',body:['warp-status.txt: '+F.status+'. Connecting, paused or other in-between states mean traffic wasn’t going through the tunnel at that moment.'],ev:[],steps:['Check the daemon logs just before '+(F.date||'the collection time')+' for why it wasn’t connected.'],jump:dm?{fam:dm.name,q:'Disconnected|Connecting|Paused|reason'}:null})}
+    else if(/Disconnected|Err/i.test(F.status))add({sev:'crit',id:'status',title:'The client was not connected when the diag was taken',body:['warp-status.txt: '+F.status],ev:[],steps:['Check the reason in brackets, then the daemon logs just before '+F.date+'.'],jump:dm?{fam:dm.name,q:'Disconnected|reason'}:null});
+    else add({sev:'ok',id:'status',title:'Connected when the diag was taken',body:['warp-status.txt: '+F.status+'. This only describes the moment the diag ran ('+(F.date||'time unknown')+'). Problems earlier on, like the ones above, don’t show up here, which is why a quick "all clear" can be wrong.'],ev:[],steps:[]});
+  }
+
+  // 7. connectivity / happy eyeballs / snapshots
+  const he=dm?grep(dm,/All Happy Eyeballs (checks|attempts|racers) failed|Happy Eyeballs failed:|No Happy Eyeballs (racer|attempt) succeeded/i):[];
+  const snaps=D.files.filter(f=>/(^|\/)snapshots\/.+\.log$/i.test(f.name));
+  const st2=new Map(),hours=new Map();let snapNear=0;const nearT=dm&&isFinite(dm.t0)?dm.t0-6*36e5:Infinity;
+  for(const s of snaps){const ti=s.text.split('\n').slice(0,4).map(l=>(/^\|\s*(.+?)\s*\|$/.exec(l.trim())||[])[1]).find(Boolean);const k=(ti||'(untitled)').replace(/\s+/g,' ');const dm2=/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(s.name.split('/').pop());const st3=dm2?Date.UTC(+dm2[1],dm2[2]-1,+dm2[3],+dm2[4],+dm2[5],+dm2[6]):NaN;if(st3>=nearT)snapNear++;const hk=dm2?dm2[1]+'-'+dm2[2]+'-'+dm2[3]+' '+dm2[4]+':00':'?';hours.set(hk,(hours.get(hk)||0)+1);const e=st2.get(k)||{n:0};e.n++;st2.set(k,e)}
+  const heNear=he.filter(i=>dm.t[i]>=nearT).length;
+  if(he.length||snaps.length){
+    const rows=[...st2].sort((a,b)=>b[1].n-a[1].n).slice(0,5).map(([k,e])=>k+' ×'+e.n);
+    const bh=[...hours].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([h,c])=>h+' UTC ×'+c);
+    const near=heNear>3||snapNear>=10;
+    add({sev:near?'warn':'info',id:'he',title:(he.length?nf(he.length)+' failed connectivity checks':'')+(he.length&&snaps.length?' and ':'')+(snaps.length?nf(snaps.length)+' failure snapshots':'')+(near?'':' (none near this incident)'),when:firstLast(dm||{t:[]},he),
+      body:[(he.length?'"All Happy Eyeballs checks failed" means the client couldn’t reach Cloudflare’s edge on any address family. Usually a firewall, a captive portal or another VPN. ':'')+(rows.length?'Snapshots: '+rows.join('; ')+'. Busiest hours: '+bh.join(', ')+'.':''),near?'':'They cluster at other times, so they’re probably a separate, earlier network problem (for example a Wi-Fi drop or sleep). Compare those hours with what the user reported.'],
+      ev:he.slice(0,3).map(i=>evl(dm,i)),steps:['Check that UDP 443/500/1701/2408/4500 and TCP 443 to 162.159.0.0/16 and 2606:4700::/32 are allowed (see Cloudflare’s firewall docs).','Compare snapshot dates with when users reported problems.'],jump:dm&&he.length?{fam:dm.name,q:'Happy Eyeballs'}:null});
+  }
+  const ct=txt('connectivity.txt');
+  let noV6=false;try{const wn=txt('warp-network.txt');noV6=!!wn.trim()&&JSON.parse(wn).v6_iface==null}catch{}
+  const connected=F.connected;
+  const cfails=[];{let sec='',sub='';const CL=ct.split('\n');for(let i=0;i<CL.length;i++){const l=CL[i].trim();if(/^=+$/.test(l)&&CL[i+1]&&/^[A-Za-z]/.test(CL[i+1].trim())&&/^=+$/.test((CL[i+2]||'').trim())){sec=CL[i+1].trim();sub='';i+=2;continue}if(/^(Inside|Outside) Tunnel$/i.test(l)){sub=l;continue}
+    const m=/^Error (\w+) '([^']+)'(?: via (\S+?):?)?$/.exec(l);if(m){const why=(CL[i+1]||'').trim();cfails.push({sec,sub,what:m[1].toLowerCase()+' '+m[2]+(m[3]?' via '+m[3]:''),v6:/:/.test(m[3]||''),why:/NetworkUnreachable|unreachable/i.test(why)?'network unreachable':/TimedOut|timed out/i.test(why)?'timed out':/10013/.test(why)?'os error 10013':/refused/i.test(why)?'connection refused':(why.slice(0,80)||'error'),raw:l+' '+why.slice(0,160)})}
+    else if(/^Err\(/.test(l)||/os error 10013/.test(l))cfails.push({sec,sub,what:sec||'check',v6:false,why:l.slice(0,80),raw:l})}}
+  if(cfails.length){
+    const harmless=f=>f.v6&&noV6&&f.why==='network unreachable';
+    const real=cfails.filter(f=>!harmless(f));const inside=real.filter(f=>/Inside/i.test(f.sub));
+    const sev=/10013/.test(ct)?'crit':!real.length?'info':(connected&&!inside.length)?'info':'warn';
+    const lines=cfails.map(f=>(f.sub?f.sub.toLowerCase()+': ':'')+f.what+' ('+f.why+')'+(harmless(f)?', expected with no IPv6':''));
+    add({sev,id:'conn',title:!real.length?'connectivity.txt: only IPv6 checks failed, and this network has no IPv6':sev==='info'?'connectivity.txt: '+real.length+' outside-tunnel check'+(real.length>1?'s':'')+' failed while the tunnel was up':'connectivity.txt reports '+real.length+' failed check'+(real.length>1?'s':''),
+      body:['Failed: '+[...new Set(lines)].join('; ')+'.',/10013/.test(ct)?'os error 10013 is Windows refusing the socket: a local firewall or security product is blocking the client.':sev==='info'?'The tunnel was connected and the inside-tunnel checks passed, so these are background detail, not the fault.':'The built-in test couldn’t reach Cloudflare. Check firewalls, proxies and other VPNs.'],
+      ev:cfails.slice(0,4).map(f=>({text:f.raw.slice(0,240)})),steps:sev==='info'?[]:['Open connectivity.txt in Files for the full trace.'],file:'connectivity.txt'});
+  }
+
+  // 8. reconnect churn
+  if(dm){const ini=grep(dm,/^Initiate WARP connection|^Reconnecting\b/i).filter(i=>!starts.some(s=>dm.t[i]>=s.t&&dm.t[i]-s.t<120e3));const hrs=new Map();for(const i of ini){const h=Math.floor(dm.t[i]/36e5);hrs.set(h,(hrs.get(h)||0)+1)}
+    const mx=Math.max(0,...hrs.values());const reasons=new Map();for(const i of grep(dm,/Disconnected\s*\{?\s*reason/i)){const r=(/reason:?\s*([A-Za-z]+)/.exec(dm.msg[i])||[])[1];if(r)reasons.set(r,(reasons.get(r)||0)+1)}
+    if(mx>=6)add({sev:mx>=12?'warn':'info',id:'flap',title:'The tunnel reconnected '+mx+' times in one hour',body:[nf(ini.length)+' connection attempts in total.'+(reasons.size?' Disconnect reasons: '+[...reasons].sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' ×'+v).join(', ')+'.':'')+' Frequent reconnects point at an unstable network, sleep and wake, or another VPN fighting over routes.'],ev:ini.slice(0,3).map(i=>evl(dm,i)),steps:['Compare with route-change logs and network changes.'],jump:{fam:dm.name,q:'Initiate WARP connection|reason'}});}
+
+  // 9. pattern rules (cross-platform)
+  const rules=[
+    {id:'dnscheck',sev:'warn',re:/DNS connectivity check failed/i,title:'DNS connectivity check failed',why:'The client couldn’t resolve its own test name through the local resolver.',steps:['Linux with systemd-resolved: add ResolveUnicastSingleLabel=yes to /etc/systemd/resolved.conf, remove other DNS servers there, then sudo systemctl restart systemd-resolved.','Windows/macOS: look for another DNS filter or VPN (see the software finding).']},
+    {id:'port53',sev:'warn',re:/Unable to bind local UDP socket|AddrInUse|Address already in use|os error 10048/i,title:'Another program is using the DNS port the client needs',why:'Something else is bound to port 53 on localhost, usually another DNS proxy, a VPN, or dnsmasq.',steps:['Linux/macOS: sudo lsof -nP -i :53. Windows: netstat -ano | findstr :53.','Check bound-dns-ports.txt in this diag.']},
+    {id:'doh',sev:'warn',re:/DoH request failed|doh.*(BrokenPipe|ConnectError|tcp connect error)/i,title:'DNS-over-HTTPS requests to Cloudflare failed',why:'A firewall or TLS inspection is probably interfering with the client’s DoH traffic.',steps:['Exclude the client’s domains and IPs from TLS inspection and firewall rules (Cloudflare docs: "Firewall" for the One Client).']},
+    {id:'cert',sev:'crit',re:/invalid peer certificate|BadCertificate|UnknownIssuer|certificate verify failed|CERTIFICATE_VERIFY_FAILED|self[- ]signed certificate/i,title:'TLS certificate errors talking to Cloudflare',why:'Something is intercepting TLS (a proxy or inspection device), so the client sees a certificate it doesn’t trust.',steps:['Browse to zero-trust-client.cloudflareclient.com/v0/client_config from the device and check who issued the certificate.','Exclude Cloudflare client endpoints from inspection.']},
+    {id:'perm',sev:'warn',re:/os error 13\b|PermissionDenied(?![^\n]*10013)|Operation not permitted|\bEPERM\b/i,title:'The daemon was refused permission for a network operation',why:'On Linux this is usually AppArmor/SELinux, a container without CAP_NET_ADMIN, or /dev/net/tun access. On macOS it can be a system extension that isn’t approved.',steps:['Linux: check auditd/journal for denials. macOS: System Settings > General > Login Items & Extensions > Network Extensions.']},
+    {id:'fw10013',sev:'crit',re:/os error 10013|WSAEACCES/i,title:'Windows blocked the client’s sockets (os error 10013)',why:'A local firewall or endpoint security product is denying the client network access.',steps:['Check Windows Defender Firewall and third-party security software for rules that block warp-svc.exe.']},
+    {id:'revoked',sev:'crit',re:/missing device id|code:\s*2019|device (has been )?revoked|registration (was )?(revoked|deleted|not found)/i,title:'The device registration looks revoked or missing',why:'The Cloudflare edge doesn’t recognise this device ID any more.',steps:['Check the device in Zero Trust > My Team > Devices. Un-revoke it, or re-enrol (warp-cli registration delete, then register again).']},
+    {id:'auth',sev:'warn',re:/Authentication Expired|Registration error|401 Unauthorized|invalid (jwt|token)|token (has )?expired/i,title:'Registration or authentication errors',why:'Usually the system clock is off by more than 20 seconds, or the sign-in in the browser wasn’t finished within a minute.',steps:['Check the device clock against date.txt and an NTP source.','Re-run the sign-in.']},
+    {id:'fd',sev:'crit',re:/Too many open files|os error 24\b|EMFILE/i,title:'The daemon ran out of file descriptors',why:'The process hit its open-files limit, so new connections and DNS queries fail.',steps:['Check processes.txt for a leak; restart warp-svc; raise LimitNOFILE if a local proxy holds many connections.']},
+    {id:'panic',sev:'crit',re:/panicked at|thread '[^']*' panicked|fatal runtime error|SIGSEGV|segmentation fault|EXC_BAD_ACCESS|Unhandled exception|stack backtrace:/i,title:'A WARP process crashed (panic)',why:'A panic means the process hit a bug and stopped. The lines just before it show what it was doing.',steps:['Note the version and the panic message, and send both to Cloudflare support with this diag.']},
+    {id:'ext',sev:'warn',re:/system extension.*(not approved|waiting for user|disabled)|activated waiting for user|NEVPNStatus(Invalid|Disconnected)|network extension.*(denied|failed)/i,title:'macOS network extension isn’t approved or running',why:'Without its approved system extension the client can’t create the tunnel on macOS.',steps:['System Settings > General > Login Items & Extensions: allow Cloudflare WARP. Under MDM, push the system extension and VPN payloads.']},
+  ];
+  const scan=all.filter(x=>x.kind!=='gui'||true);
+  for(const r of rules){let hits=[],first=null;for(const X of scan){const ix=grep(X,r.re,5000);if(ix.length){hits.push([X,ix]);if(!first)first=[X,ix[0]]}}
+    for(const n of['connectivity.txt','dns-check.txt','system-extension-diagnostics.txt','network-extension-config.txt','ne-oslog.txt','warp-diag-log.txt']){const t=txt(n);if(t&&r.re.test(t))hits.push([null,[],n])}
+    if(!hits.length)continue;const n=hits.reduce((a,h)=>a+h[1].length,0);
+    add({sev:r.sev,id:r.id,title:r.title,when:first?[first[0].t[first[1]],first[0].t[first[1]]]:null,body:[r.why+' Seen '+(n?nf(n)+' times in '+hits.filter(h=>h[0]).map(h=>h[0].name).join(', '):'')+(hits.some(h=>h[2])?(n?' and in ':'In ')+hits.filter(h=>h[2]).map(h=>h[2]).join(', '):'')+'.'],
+      ev:first?[evl(first[0],first[1])]:[],steps:r.steps,jump:first?{fam:first[0].name,q:'/'+r.re.source+'/',i:first[1]}:null});
+  }
+
+  // 10. DNS files
+  const fb=txt('warp-dns-fallbacks.txt');if(file('warp-dns-fallbacks.txt')&&!fb.trim())add({sev:'warn',id:'fb',title:'No DNS fallback servers were found',body:['warp-dns-fallbacks.txt is empty. Domains in the local-domain fallback list then have nowhere to resolve, and internal names fail.'],ev:[],steps:['Check the device’s DHCP-provided DNS servers and the Local Domain Fallback settings.']});
+  const rc=txt('resolv.conf');const sl=rc.split('\n').find(l=>/^\s*search\s/.test(l)&&/[!@#$%^&*()<>?]/.test(l));if(sl)add({sev:'warn',id:'resolv',title:'resolv.conf has invalid characters in its search line',body:['The client can’t parse: '+sl.trim()],ev:[],steps:['Remove the special characters from the search domains.']});
+  const ds=txt('warp-dns-stats.txt');const to=+((/Timed Out:\s*([\d.]+)%/.exec(ds)||[])[1]||0);if(to>=5)add({sev:'warn',id:'dnsto',title:to+'% of DNS queries timed out',body:['From warp-dns-stats.txt: '+ds.replace(/\s+/g,' ').trim()],ev:[],steps:['Check reachability of the Gateway DoH endpoint and local resolvers.']});
+
+  // 11. captive portal
+  const cp=txt('captive-portal-detections.txt');if(/CaptivePortalDetected|Ok\(Detected|Portal(Found|Detected)/.test(cp.replace(/NoCaptivePortalDetected/g,'')))add({sev:'warn',id:'cp',title:'A captive portal was detected',body:['The network wants a sign-in page before traffic flows. The client pauses until the portal is cleared.'],ev:cp.split('\n').filter(l=>/Detected/.test(l)&&!/NoCaptive/.test(l)).slice(0,3).map(t=>({text:t})),steps:['Sign in to the portal, or allow the portal hostnames in the captive portal settings.']});
+
+  // 12. tunnel quality
+  const nh=D.fams.find(x=>/network-health/.test(x.name));const sl2=D.fams.find(x=>/^stats$/.test(x.name));
+  const q=[];for(const X of[nh,sl2].filter(Boolean))for(let i=0;i<X.msg.length;i++){const m=X.msg[i];let r=/rtt_ms:\s*(\d+),\s*estimated_loss:\s*([\d.e-]+)/.exec(m);if(r)q.push([+r[1],+r[2]*100,X.t[i]]);else if((r=/loss:\s*([\d.]+)%.*latency:\s*(\d+)ms/.exec(m)))q.push([+r[2],+r[1],X.t[i]])}
+  if(q.length>5){const rt=q.map(x=>x[0]).sort((a,b)=>a-b),p95=rt[Math.floor(rt.length*.95)],lossy=q.filter(x=>x[1]>=1).length,pl=Math.round(100*lossy/q.length);
+    add({sev:pl>=5||p95>=250?'warn':'ok',id:'quality',title:pl>=5||p95>=250?'Tunnel quality was poor: '+pl+'% of intervals lost packets, 95th percentile RTT '+p95+' ms':'Tunnel quality was fine: median RTT '+rt[Math.floor(rt.length/2)]+' ms, '+pl+'% of intervals with loss',body:[nf(q.length)+' samples from '+dhm(q[0][2])+' to '+dhm(q[q.length-1][2])+' UTC. Highest RTT '+rt[rt.length-1]+' ms.'],ev:[],steps:pl>=5?['Check the local network (Wi-Fi, ISP). Loss outside the tunnel shows in connection_stats outside_tunnel_stats.']:[],jump:{fam:(nh||sl2).name,q:''}});}
+
+  // 13. watchdog
+  const td=D.fams.find(x=>/taskdump/.test(x.name));if(td){const w=grep(td,/Dumping task state/);if(w.length){const src=new Map();for(const i of w){const s=(/source="([^"]+)"/.exec(td.msg[i])||[])[1]||'?';src.set(s,(src.get(s)||0)+1)}
+    const ref=dm&&isFinite(dm.t0)?dm.t0-864e5:-Infinity;const recent=w.filter(i=>td.t[i]>=ref);const days=new Map();for(const i of w){const d=iso(td.t[i]).slice(0,10);days.set(d,(days.get(d)||0)+1)}
+    add({sev:recent.length?'warn':'info',id:'watchdog',title:recent.length?'The daemon’s main loop stalled '+recent.length+(recent.length>1?' times':' time')+' around this incident':'The daemon’s main loop stalled '+w.length+' times in the past, but not recently',when:recent.length?firstLast(td,recent):null,body:['taskdump.log records a watchdog dump each time the main loop misses its ticks ('+[...src].map(([k,v])=>k+' ×'+v).join(', ')+'). By day: '+[...days].map(([d,c])=>d+' ×'+c).join(', ')+'.'+(recent.length?' While stalled, the daemon answers slowly or not at all.':' The latest is '+dur((dm?dm.t1:Date.now())-td.t[w[w.length-1]])+' before these daemon logs end, so it’s unlikely to be this problem.')],ev:w.slice(-2).map(i=>evl(td,i)),steps:['Match stall times with high CPU, sleep and wake, or a request storm.'],jump:{fam:td.name,q:'Dumping task state'},marks:w.filter(i=>dm&&td.t[i]>=dm.t0).map(i=>({t:td.t[i],l:'stall'}))})}}
+
+  // 14. route churn
+  const rcF=D.fams.find(x=>/route-change/.test(x.name));if(rcF&&rcF.msg.length){const hrs=new Map();for(let i=0;i<rcF.t.length;i++){const h=Math.floor(rcF.t[i]/36e5);hrs.set(h,(hrs.get(h)||0)+1)}const[mh,mc]=[...hrs].sort((a,b)=>b[1]-a[1])[0];const avg=Math.round(rcF.msg.length/Math.max(1,hrs.size));
+    add({sev:mc>=1500?'warn':'info',id:'routes',title:nf(rcF.msg.length)+' route-table changes in '+dur(rcF.t1-rcF.t0)+(mc>=1500?', up to '+nf(mc)+' in one hour':''),body:['Busiest hour '+dhm(mh*36e5)+' UTC with '+nf(mc)+' changes, average '+nf(avg)+' an hour. Mostly neighbour (ARP/NDP) churn is harmless; repeated default-route changes suggest another VPN or network manager fighting the tunnel.'],ev:[],steps:mc>=1500?['Look in route-change for repeated changes to the same destinations, and check the software finding for other VPNs.']:[],jump:{fam:rcF.name,q:''}});}
+
+  // 15. other network/security software
+  const sw=/\b(GlobalProtect|PanGP[AS]|AnyConnect|Cisco Secure Client|vpnagent|vpnui|FortiClient|FortiSSLVPN|Fortinet|OpenVPN|openvpnserv|WireGuard|wg-quick|Mullvad|ExpressVPN|NordVPN|Tailscale|tailscaled|ZeroTier|Zscaler|ZSATunnel|Netskope|nsdiag|stAgent|Umbrella|OpenDNS|Forcepoint|SophosNetFilter|Sophos|ESET Cyber|AWSVPNClient|Pulse Secure|Ivanti|Check Point|Endpoint Security VPN|strongSwan|charon|NetworkManager-openvpn|Little Snitch|LuLu\b|dnscrypt|AdGuard|Pi-hole|dnsmasq)/ig;
+  const found=new Map();for(const n of['processes.txt','ps.txt','installed_applications.txt','kernel-modules.txt','vpn-configurations.txt','network-extension-config.txt','firewall-rules.txt']){const t=txt(n);if(!t)continue;for(const l of t.split('\n')){if(/cloudflare|warp-/i.test(l))continue;let m;sw.lastIndex=0;while((m=sw.exec(l))){const k=m[1].toLowerCase().replace(/\s+/g,' ');const e=found.get(k)||{name:m[1],files:new Set()};e.files.add(n);found.set(k,e)}}}
+  if(found.size){const L=[...found.values()];const vpn=L.some(e=>/vpn|globalprotect|pangp|anyconnect|forti|openvpn|wireguard|mullvad|nord|tailscale|zerotier|zscaler|zsa|netskope|pulse|ivanti|check point|strongswan|charon/i.test(e.name));
+    const trouble=out.some(x=>['he','flap','port53','dnscheck','routes'].includes(x.id)&&x.sev!=='info');
+    add({sev:vpn&&trouble?'warn':'info',id:'sw',title:'Other network or security software is present: '+L.slice(0,6).map(e=>e.name).join(', ')+(L.length>6?' and '+(L.length-6)+' more':''),body:['Found in '+[...new Set(L.flatMap(e=>[...e.files]))].join(', ')+'. VPNs, DNS filters and traffic inspectors can compete with the client for routes, DNS or port 53.'],ev:[],steps:['If a second VPN is in use, follow Cloudflare’s "Legacy VPN compatibility" guidance (exclude each other’s ranges).']});}
+
+  // 16. install history
+  const inst=['msi-installer.log','installer.log','macos_installer.log','InstallHistory.plist'].map(n=>[n,txt(n)]).filter(x=>x[1]);
+  for(const n of D.files.filter(f=>/(^|\/)updater\//i.test(f.name)&&f.text))inst.push([n.name,n.text]);
+  if(inst.length){const lines=[];let failed=false;for(const[n,t]of inst){const L=t.split('\n');if(/Return value 3|Installation (operation )?failed|Error 1603|install(ation)? failed/i.test(t))failed=true;for(const l of L)if(/cloudflare|warp/i.test(l)&&/\d{4}\.\d+\.\d+|version|install|upgrade|success|fail/i.test(l))lines.push(n+': '+l.trim().slice(0,200))}
+    add({sev:failed?'warn':'info',id:'install',title:failed?'An install or upgrade of the client failed':'Install and upgrade history is in this diag',body:[failed?'An installer log contains a failure (for example "Return value 3" or error 1603). A half-finished upgrade can leave the app and the service on different versions.':'These files record when the client was installed or upgraded. Line them up with the incident.'],ev:lines.slice(-5).map(t=>({text:t})),steps:['Open '+inst.map(x=>x[0]).join(', ')+' in Files.'],file:inst[0][0]});}
+
+  // 17. uptime / bad versions
+  if(F.uptime>30*864e2)add({sev:'info',id:'uptime',title:'The device had been up for '+dur(F.uptime*1000),body:['Long uptimes aren’t a fault on their own, but a reboot clears stuck network extensions, drivers and leaked sockets.'],ev:[],steps:[]});
+  if(['2022.12.475.0','2022.12.583.0'].includes(F.version))add({sev:'crit',id:'badver',title:'This client version was withdrawn by Cloudflare',body:[F.version+' was pulled from release because of known bugs.'],ev:[],steps:['Upgrade to a current release.']});
+
+  // 18. top warnings and errors
+  const pat=new Map();for(const X of all)for(let i=0;i<X.msg.length;i++){if(X.lv[i]<3)continue;const k=X.name+'|'+X.lv[i]+'|'+X.loc[i]+'|'+norm(X.msg[i].split('\n')[0]);let e=pat.get(k);if(!e){e={X,lv:X.lv[i],loc:X.loc[i],p:norm(X.msg[i].split('\n')[0]),n:0,i,first:X.t[i],last:X.t[i]};pat.set(k,e)}e.n++;e.last=X.t[i]}
+  const tops=[...pat.values()].sort((a,b)=>b.lv-a.lv||b.n-a.n).slice(0,12);
+  if(tops.length)add({sev:'info',id:'top',title:'Most frequent warnings and errors',body:[],table:tops,ev:[],steps:[]});
+
+  const so={crit:0,warn:1,info:3,ok:2};out.sort((a,b)=>so[a.sev]-so[b.sev]);
+  return out;
+}
+
+/* ---------- render: diagnose ---------- */
+function headline(){
+  const f=D.findings;const c=f.filter(x=>x.sev==='crit');const has=id=>f.some(x=>x.id===id);
+  if(!D.fams.some(X=>X.kind==='daemon'&&X.msg.length)&&!D.facts.version)return['No WARP daemon logs found in this file','A warp-diag zip normally holds daemon.log, version.txt and warp-status.txt. Check that this is the zip warp-diag produced (warp-debugging-info-*.zip), or a remote capture downloaded from the dashboard.'];
+  if(has('stale-gui')&&has('ipc-storm'))return['An upgraded client left the old app running, and it flooded the daemon with requests','The tunnel itself stayed up. The app (GUI) was an older build whose file had been replaced on disk. It hammered the daemon over IPC, got rejected, and kept redrawing and reopening its window. That matches "Unable to Connect / IPC error" flashing and the window taking focus. Restarting the app fixes it.'];
+  const pri=['stale-gui','ipc-storm','fw10013','cert','revoked','fd','panic','badver','conn','status'];const rank=x=>{const p=pri.indexOf(x.id);return p<0?pri.length:p};
+  const cc=c.slice().sort((a,b)=>rank(a)-rank(b));const down=c.find(x=>x.id==='status');
+  if(down&&cc[0]!==down)return[cc[0].title,'The client was disconnected when the diag was taken ('+D.facts.status+'), and this is the most likely reason. '+(cc.length>2?(cc.length-2)+' more critical finding'+(cc.length>3?'s':'')+' below.':'Evidence and next steps are below.')];
+  if(cc.length)return[cc[0].title,cc.length>1?'Plus '+(cc.length-1)+' more critical finding'+(cc.length>2?'s':'')+' below. Evidence and next steps are under each finding.':'Evidence and next steps are below.'];
+  const w=f.filter(x=>x.sev==='warn');if(w.length)return[w[0].title,'No critical faults. '+w.length+' warning'+(w.length>1?'s':'')+' to check.'];
+  return['No obvious faults in this diag','Nothing matched the known failure patterns. Use the volume chart and the log filters to look at the time the user reported.'];
+}
+function renderDiagnose(){
+  const el=$('#v-diagnose');if(!D){el.innerHTML='<div class="empty">Drop a warp-diag zip anywhere, or use <b>Open diag zip</b>.</div>';return}
+  const[h,l]=headline();const F=D.facts;const dm=D.fams.find(x=>x.kind==='daemon'&&x.msg.length);const storm=D.findings.find(x=>x.id==='ipc-storm');
+  const nW=D.fams.reduce((a,X)=>a+X.lvc[3],0),nE=D.fams.reduce((a,X)=>a+X.lvc[4],0);
+  const figs=[[F.version||'—','Client version'],[F.platform||'—','Platform'],[F.connected?'Connected':(F.status?'Not connected':'—'),'Status at collection',!!F.status&&!F.connected],[storm?nf(storm.peak)+'/s':'normal','Peak IPC requests',!!storm],[dm?dur(dm.t1-dm.t0):'—','Daemon log coverage'],[nf(nE)+' / '+nf(nW),'Errors / warnings']];
+  const sc={crit:'Critical',warn:'Warning',info:'Info',ok:'OK'};
+  el.innerHTML='<div class="band">'+(D.sample?'<div class="banner">Showing a <b>synthetic sample diag</b> that reproduces a real incident. Drop your own warp-diag zip anywhere to analyse it. Everything runs in this browser tab; nothing is uploaded or stored.</div>':'')+
+   '<div class="top"><div><h1>'+esc(h)+'</h1><p class="lede">'+esc(l)+'</p><div class="acts" style="margin-top:14px"><button id="copyrep">Copy findings as Markdown</button>'+(!D.sample?'':'')+'</div></div><div class="figs">'+figs.map(x=>'<div class="fg'+(x[2]?' crit':'')+'"><span>'+esc(x[1])+'</span><b>'+esc(x[0])+'</b></div>').join('')+'</div></div>'+
+   '<div class="chips" id="chips"><span class="note">Lines per minute (UTC):</span>'+D.fams.filter(X=>X.min.size>1).slice(0,8).map(X=>'<button data-c="'+esc(X.name)+'" class="'+(X.name===st.chart?'on':'')+'">'+esc(X.name)+'</button>').join('')+'</div>'+
+   '<div class="fig" id="fig"><svg id="chart" role="img" aria-label="Log lines per minute"></svg></div><p class="note">Red shading marks the windows the findings point at. Click the chart to open the logs at that minute.</p>'+
+   '<div class="board">'+D.findings.map((f,k)=>'<div class="fd '+f.sev+'"><div class="sev">'+sc[f.sev]+(f.when&&isFinite(f.when[0])?'<small>'+esc(hms(f.when[0]))+(f.when[1]&&f.when[1]-f.when[0]>1000?'–'+esc(hms(f.when[1])):'')+' UTC</small>':'')+'</div><div><h3>'+esc(f.title)+'</h3>'+f.body.filter(Boolean).map(p=>'<p>'+esc(p)+'</p>').join('')+
+     (f.table?'<div class="scroll"><table><thead><tr><th>Count</th><th>Level</th><th>Log</th><th>Pattern</th><th>First – last</th></tr></thead><tbody>'+f.table.map((e,j)=>'<tr><td class="n">'+nf(e.n)+'</td><td>'+LV[e.lv]+'</td><td>'+esc(e.X.name)+'</td><td><a href="#logs" class="mono" data-tj="'+j+'" data-k="'+k+'">'+esc((e.loc?e.loc+': ':'')+e.p)+'</a></td><td class="n">'+esc(hms(e.first))+' – '+esc(hms(e.last))+'</td></tr>').join('')+'</tbody></table></div>':'')+
+     (f.ev&&f.ev.length?'<div class="ev">'+f.ev.map((e,j)=>'<div data-k="'+k+'" data-e="'+j+'" title="Open in logs">'+esc(e.text)+'</div>').join('')+'</div>':'')+
+     (f.steps.length?'<div class="steps"><b>What to check</b><ul>'+f.steps.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul></div>':'')+
+     (f.jump&&f.jump.fam||f.file?'<div class="acts">'+(f.jump&&f.jump.fam?'<button data-j="'+k+'">Show in logs</button>':'')+(f.file?'<button data-f="'+esc(f.file)+'">Open '+esc(f.file)+'</button>':'')+'</div>':'')+'</div></div>').join('')+'</div></div>';
+  drawChart();
+}
+const chartRO=new ResizeObserver(()=>{if(st.view==='diagnose')drawChart()});
+function drawChart(){
+  const s=$('#chart');if(!s||!D)return;chartRO.observe(s);const X=D.famBy.get(st.chart);if(!X||!X.min.size){s.innerHTML='';return}
+  const W=s.clientWidth,H=s.clientHeight,mr=10,mt=20,mb2=26;if(W<50)return;
+  const keys=[...X.min.keys()];let k0=Infinity,k1=-Infinity;for(const k of keys){if(k<k0)k0=k;if(k>k1)k1=k}const span=k1-k0+1;
+  let pk=0;for(const h of X.min.values())if(h[0]>pk)pk=h[0];const ml=Math.max(52,18+8*nf(pk*Math.ceil(span/Math.max(1,Math.floor((W-120)/3)))).length);
+  const bins=Math.max(1,Math.min(span,Math.floor((W-ml-mr)/3)));const per=Math.ceil(span/bins);const nb=Math.ceil(span/per);
+  const B=Array.from({length:nb},()=>[0,0,0]);for(const[k,h]of X.min){const b=Math.floor((k-k0)/per);B[b][0]+=h[0];B[b][1]+=h[1];B[b][2]+=h[2]}
+  const mx=Math.max(1,...B.map(b=>b[0]));const bw=(W-ml-mr)/nb;const y=v=>mt+(H-mt-mb2)*(1-v/mx);
+  const t2x=t=>ml+((t/60000-k0)/per)*bw;
+  let shade='';const seen=new Set();for(const f of D.findings){for(const sp of[f.span,...(f.spans||[])]){if(!sp||!isFinite(sp[0]))continue;const a=Math.max(ml,t2x(sp[0])),b=Math.min(W-mr,t2x(sp[1])+bw);if(b<ml||a>W-mr)continue;const key=Math.round(a)+':'+Math.round(b);if(seen.has(key))continue;seen.add(key);shade+='<rect x="'+a+'" y="'+mt+'" width="'+Math.max(3,b-a)+'" height="'+(H-mt-mb2)+'" fill="var(--red)" opacity=".13"/>'}}
+  let marks='';const ms=D.findings.flatMap(f=>f.marks||[]);let lastX=-99;for(const m of ms){const x=t2x(m.t);if(x<ml||x>W-mr)continue;marks+='<line x1="'+x+'" x2="'+x+'" y1="'+(mt-4)+'" y2="'+(H-mb2)+'" stroke="var(--ink)" stroke-dasharray="3 3"/>';if(x-lastX>48){marks+='<text x="'+(x+3)+'" y="'+(mt-6)+'">'+esc(m.l)+'</text>';lastX=x}}
+  let p1='',p2='',p3='';B.forEach((b,i)=>{if(!b[0])return;const x=ml+i*bw,w=Math.max(1,bw-(bw>3?1:0));const o=b[0]-b[1]-b[2];p1+='M'+x+' '+y(o)+'h'+w+'V'+y(0)+'h'+(-w)+'Z';if(b[1])p2+='M'+x+' '+y(o+b[1])+'h'+w+'V'+y(o)+'h'+(-w)+'Z';if(b[2])p3+='M'+x+' '+y(b[0])+'h'+w+'V'+y(o+b[1])+'h'+(-w)+'Z'});
+  const nt=W<520?3:6;let ax='';for(let j=0;j<=nt;j++){const k=k0+span*j/nt;const x=ml+(W-ml-mr)*j/nt;ax+='<text x="'+x+'" y="'+(H-6)+'" text-anchor="'+(j===0?'start':j===nt?'end':'middle')+'">'+esc(span>1440*1.5?dhm(k*60000).slice(5):hms(k*60000).slice(0,5))+'</text>'}
+  const unit=per>1?'/'+per+' min':'/min';
+  s.innerHTML=shade+'<line x1="'+ml+'" x2="'+(W-mr)+'" y1="'+y(mx)+'" y2="'+y(mx)+'" stroke="var(--rule)"/><text x="'+(ml-6)+'" y="'+(y(mx)+4)+'" text-anchor="end">'+esc(nf(mx))+'</text><text x="'+(ml-6)+'" y="'+(y(0)+4)+'" text-anchor="end">0</text><text x="'+(ml-6)+'" y="'+(y(mx)+18)+'" text-anchor="end">'+unit+'</text><path d="'+p1+'" fill="var(--bar)"/><path d="'+p2+'" fill="var(--warn)"/><path d="'+p3+'" fill="var(--red)"/>'+marks+ax+'<rect id="hit" x="'+ml+'" y="'+mt+'" width="'+(W-ml-mr)+'" height="'+(H-mt-mb2)+'" fill="transparent" style="cursor:pointer"/>';
+  const hit=s.querySelector('#hit'),tip=$('#tip');
+  const at=e=>{const r=s.getBoundingClientRect();const i=Math.floor((e.clientX-r.left-ml)/bw);return i>=0&&i<nb?i:-1};
+  hit.onmousemove=e=>{const i=at(e);if(i<0){tip.style.display='none';return}const b=B[i];tip.textContent=dhm((k0+i*per)*60000)+' UTC · '+nf(b[0])+' lines · '+nf(b[1])+' warn · '+nf(b[2])+' error';tip.style.display='block';tip.style.left=Math.min(innerWidth-tip.offsetWidth-8,e.clientX+12)+'px';tip.style.top=(e.clientY+14)+'px'};
+  hit.onmouseleave=()=>tip.style.display='none';
+  hit.onclick=e=>{const i=at(e);if(i<0)return;tip.style.display='none';const t=(k0+i*per)*60000;jump({fam:X.name,t0:t,t1:t+per*60000-1,q:''})};
+}
+
+/* ---------- render: logs ---------- */
+function renderLogsShell(){
+  const el=$('#v-logs');if(!D||!D.fams.length){el.innerHTML='<div class="empty">No logs loaded.</div>';return}
+  const g=k=>D.fams.filter(X=>X.kind===k);
+  const sec=(t,L)=>L.length?'<h4>'+t+'</h4>'+L.map(X=>'<a href="#logs" data-fam="'+esc(X.name)+'" class="'+(X.name===st.fam?'on':'')+'"><span>'+esc(X.name)+(X.files.length>1?' ×'+X.files.length:'')+'</span><i>'+(X.lvc[4]?'<b style="color:var(--red)">'+nf(X.lvc[4])+'</b> ':'')+nf(X.msg.length)+'</i></a>').join(''):'';
+  el.innerHTML='<div class="side">'+sec('Daemon',g('daemon'))+sec('App (GUI) and IPC',g('gui').concat(g('ipc')))+sec('DNS',g('dns'))+sec('Stats',g('stats'))+sec('Other',g('other'))+'</div>'+
+    '<div class="lp"><div class="bar"><span class="lvb" id="lvb"></span><label>Include <input type="text" id="q-inc" placeholder="text or /regex/"></label><label>Exclude <input type="text" id="q-exc" placeholder="a, b or /regex/"></label><label>From <input type="text" id="q-from" placeholder="hh:mm:ss"></label><label>To <input type="text" id="q-to" placeholder="hh:mm:ss"></label><button id="q-clr">Clear</button><span class="cnt" id="cnt"></span></div>'+
+    '<div class="lv" id="lv" tabindex="0"><div id="lvs"><div class="lr" id="lr"></div></div></div><div class="det" id="det"><span class="note">Select a row to see the full entry. Times are UTC. Rotated files are merged oldest first.</span></div></div>';
+  let tm;for(const id of['q-inc','q-exc','q-from','q-to'])$('#'+id).addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(filter,220)});
+  $('#q-clr').onclick=()=>{for(const id of['q-inc','q-exc','q-from','q-to'])$('#'+id).value='';filter()};
+  $('#lv').addEventListener('scroll',paint);
+  $('#lv').addEventListener('keydown',e=>{if(!st.idx||!st.idx.length)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();select(Math.max(0,Math.min(st.idx.length-1,st.sel+(e.key==='ArrowDown'?1:-1))),true)}});
+  lvButtons();filter();
+}
+function lvButtons(){const X=D.famBy.get(st.fam);$('#lvb').innerHTML=LV.map((n,i)=>'<button data-l="'+i+'" class="'+(st.lv[i]?'on':'')+'" aria-pressed="'+st.lv[i]+'">'+n.toLowerCase()+' '+(X?nf(X.lvc[i]):'')+'</button>').join('')}
+function mkRe(s,list){s=s.trim();if(!s)return null;const r=/^\/(.+)\/([a-z]*)$/.exec(s);try{if(r){const fl=r[2].replace(/[gy]/g,'');return new RegExp(r[1],fl.includes('i')?fl:fl+'i')}if(list)return new RegExp(s.split(',').map(x=>x.trim()).filter(Boolean).map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'i');if(s.includes('|'))return new RegExp(s.split('|').map(x=>x.trim().replace(/[.*+?^${}()[\]\\]/g,'\\$&')).join('|'),'i');return new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i')}catch{return null}}
+function ptime(s,X){s=s.trim();if(!s)return NaN;if(/^\d{4}-/.test(s))return Date.parse(s.replace(' ','T')+(/Z|[+-]\d\d:?\d\d$/.test(s)?'':'Z'));const m=/^(\d{1,2}):(\d\d)(?::(\d\d)(?:\.(\d+))?)?$/.exec(s);if(!m||!isFinite(X.t1))return NaN;const d=new Date(X.t1);return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate(),+m[1],+m[2],+(m[3]||0),+((m[4]||'0')+'00').slice(0,3))}
+function filter(){
+  const X=D.famBy.get(st.fam);if(!X)return;const inc=mkRe($('#q-inc').value),exc=mkRe($('#q-exc').value,true);let t0=ptime($('#q-from').value,X),t1=ptime($('#q-to').value,X);
+  const tv=$('#q-to').value;if(isFinite(t1)&&!/\.\d/.test(tv))t1+=/:\d\d:\d\d/.test(tv)?999:59999;
+  const n=X.msg.length,idx=new Int32Array(n);let c=0;
+  for(let i=0;i<n;i++){if(!st.lv[X.lv[i]])continue;const t=X.t[i];if(isFinite(t0)&&!(t>=t0))continue;if(isFinite(t1)&&!(t<=t1))continue;if(inc&&!inc.test(X.msg[i])&&!inc.test(X.loc[i])&&!(X.sp[i]&&inc.test(X.sp[i])))continue;if(exc&&(exc.test(X.msg[i])||exc.test(X.loc[i])))continue;idx[c++]=i}
+  st.idx=idx.subarray(0,c);st.sel=-1;$('#cnt').textContent=nf(c)+' of '+nf(n)+' rows';$('#lvs').style.height=(c*RH)+'px';$('#lv').scrollTop=0;
+  $('#det').innerHTML='<span class="note">'+(c?'Select a row to see the full entry. Times are UTC.':'No rows match. Loosen the filters or turn on more levels.')+'</span>';paint();
+}
+function paint(){
+  const X=D.famBy.get(st.fam),lv=$('#lv');if(!X||!st.idx||!lv)return;const multi=X.t1-X.t0>864e5;
+  const a=Math.max(0,Math.floor(lv.scrollTop/RH)-10),b=Math.min(st.idx.length,a+Math.ceil(lv.clientHeight/RH)+20);let h='';
+  for(let k=a;k<b;k++){const i=st.idx[k];h+='<div class="r l'+X.lv[i]+(k===st.sel?' s':'')+'" data-k="'+k+'"><span class="t">'+tcell(X.t[i],multi)+'</span><span class="v">'+LV[X.lv[i]]+'</span><span class="c">'+esc(X.loc[i])+'</span><span class="m">'+esc(X.msg[i].slice(0,400).split('\n')[0])+'</span></div>'}
+  const lr=$('#lr');lr.style.transform='translateY('+(a*RH)+'px)';lr.innerHTML=h;
+}
+function select(k,scroll){
+  st.sel=k;const X=D.famBy.get(st.fam),i=st.idx[k],lv=$('#lv');
+  if(scroll){const y=k*RH;if(y<lv.scrollTop)lv.scrollTop=y;else if(y>lv.scrollTop+lv.clientHeight-RH)lv.scrollTop=y-lv.clientHeight+RH}
+  paint();
+  $('#det').innerHTML='<div><b>'+esc(iso(X.t[i])||'no timestamp')+'</b> · '+LV[X.lv[i]]+' · '+esc(X.loc[i])+' · <span class="note">'+esc(X.files[X.src[i]])+'</span> <button id="cpy" style="min-height:30px;font-size:13px;margin-left:8px">Copy</button></div>'+(X.sp[i]?'<div class="mono note">'+esc(X.sp[i])+'</div>':'')+'<pre>'+esc(X.msg[i])+'</pre>';
+  $('#cpy').onclick=()=>copy(iso(X.t[i])+' '+LV[X.lv[i]]+' '+(X.loc[i]?X.loc[i]+': ':'')+X.sp[i]+X.msg[i]);
+}
+function jump(j){
+  if(!j||!j.fam||!D.famBy.has(j.fam))return;st.fam=j.fam;go('logs');
+  for(const a of document.querySelectorAll('.side a[data-fam]'))a.classList.toggle('on',a.dataset.fam===st.fam);
+  $('#q-inc').value=j.q||'';
+  const X=D.famBy.get(j.fam),day=t=>iso(t).slice(0,10),short=isFinite(X.t1)&&isFinite(j.t0)&&day(j.t0)===day(X.t1)&&day(j.t1??j.t0)===day(X.t1);
+  const fmt=t=>isFinite(t)?(short?iso(t).slice(11,23):iso(t).slice(0,23)):'';
+  $('#q-exc').value='';$('#q-from').value=fmt(j.t0);$('#q-to').value=fmt(j.t1);
+  st.lv=[false,true,true,true,true];lvButtons();filter();if(isFinite(j.i)){const k=st.idx.indexOf(j.i);if(k>=0){select(k,true)}}
+}
+
+/* ---------- render: files and facts ---------- */
+function renderFiles(){
+  const el=$('#v-files');if(!D){el.innerHTML='<div class="empty">No diag loaded.</div>';return}
+  el.innerHTML='<div class="side">'+D.files.map(f=>'<a href="#files" data-file="'+esc(f.name)+'" class="'+(f.name===st.file?'on':'')+'"><span>'+esc(f.name)+'</span><i>'+mb(f.size).replace(' MB','')+'</i></a>').join('')+'</div><div class="fv"><div class="bar"><label>Show lines containing <input type="text" id="fgrep" placeholder="text or /regex/"></label><span class="cnt" id="fcnt">Sizes in MB</span></div><pre id="fpre">Pick a file on the left.</pre></div>';
+  let tm;$('#fgrep').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(showFile,200)});if(st.file)showFile();
+}
+function showFile(){
+  const f=D.byName.get(st.file?.toLowerCase());if(!f)return;const pre=$('#fpre');
+  if(f.bin){pre.textContent='Binary file ('+mb(f.size)+')'+(f.note?': '+f.note:'')+'. It can’t be shown here.';return}
+  let t=f.text;if(/\.json$/i.test(f.name)){try{t=JSON.stringify(JSON.parse(t),null,2)}catch{}}
+  const re=mkRe($('#fgrep').value);let lines=t.split('\n');const total=lines.length;if(re)lines=lines.filter(l=>re.test(l));
+  const cap=40000,shown=lines.slice(0,cap).join('\n');pre.textContent=shown+(lines.length>cap?'\n… '+nf(lines.length-cap)+' more lines. Narrow the filter, or use the Logs tab for log files.':'');
+  $('#fcnt').textContent=nf(lines.length)+(re?' of '+nf(total):'')+' lines';
+}
+function renderFacts(){
+  const el=$('#v-facts');if(!D){el.innerHTML='<div class="empty">No diag loaded.</div>';return}const F=D.facts;
+  const rows=[['Platform',F.platform],['OS',F.os],['Kernel',F.kernel],['Hostname',F.host],['CPU',F.cpu],['Memory',F.mem?mb(F.mem).replace(' MB','')/1024>1?(F.mem/1073741824).toFixed(1)+' GB':mb(F.mem):''],['Uptime',F.uptime?dur(F.uptime*1000):''],['Client version',F.version],['Status at collection',F.status],['Diag collected',F.date],['Time zone',F.tz],['Mode',F.mode],['Tunnel protocol',F.proto],['Always on',F.always],['Allow updates',F.allowUpd],['Organisation',F.org],['Managed',F.managed],['Device ID',F.device],['Interface',F.iface],['Gateway',F.gw],['DNS servers',F.dns]].filter(r=>r[1]);
+  el.innerHTML='<div class="band"><h2>Device and client</h2><div class="scroll"><table><tbody>'+rows.map(r=>'<tr><th style="width:12em;border-bottom:1px solid var(--rule)">'+esc(r[0])+'</th><td class="mono">'+esc(r[1])+'</td></tr>').join('')+'</tbody></table></div>'+
+   '<h2 style="margin-top:30px">Logs in this diag</h2><div class="scroll"><table><thead><tr><th>Log</th><th>Files</th><th>Lines</th><th>Errors</th><th>Warnings</th><th>Size</th><th>Covers (UTC)</th></tr></thead><tbody>'+D.fams.map(X=>'<tr><td><a href="#logs" data-fam="'+esc(X.name)+'">'+esc(X.name)+'</a></td><td class="n">'+X.files.length+'</td><td class="n">'+nf(X.msg.length)+'</td><td class="n">'+nf(X.lvc[4])+'</td><td class="n">'+nf(X.lvc[3])+'</td><td class="n">'+mb(X.bytes)+'</td><td class="n">'+(isFinite(X.t0)?esc(dhm(X.t0))+' – '+esc(dhm(X.t1))+' ('+dur(X.t1-X.t0)+')':'no timestamps')+'</td></tr>').join('')+'</tbody></table></div></div>';
+}
+
+/* ---------- markdown, copy ---------- */
+function markdown(){
+  const[h,l]=headline();const F=D.facts;const L=['# WARP diag: '+h,'','> '+l,'','- **Client**: '+(F.version||'?')+' on '+(F.os&&F.os.toLowerCase().includes((F.platform||'').toLowerCase())?F.os:(F.platform||'?')+(F.os?' ('+F.os+')':'')),'- **Status at collection**: '+(F.status||'?')+(F.date?' ('+F.date+')':''),''];
+  const sc={crit:'Critical',warn:'Warning',info:'Info',ok:'OK'};
+  for(const f of D.findings){L.push('## '+sc[f.sev]+': '+f.title+(f.when&&isFinite(f.when[0])?' ('+hms(f.when[0])+(f.when[1]&&f.when[1]-f.when[0]>1000?'–'+hms(f.when[1]):'')+' UTC)':''),'');for(const p of f.body.filter(Boolean))L.push(p,'');
+    if(f.table){L.push('| Count | Level | Log | Pattern |','|---:|---|---|---|');for(const e of f.table)L.push('| '+e.n+' | '+LV[e.lv]+' | '+e.X.name+' | `'+((e.loc?e.loc+': ':'')+e.p).replace(/\|/g,'\\|').replace(/`/g,"'")+'` |');L.push('')}
+    if(f.ev&&f.ev.length)L.push('```',...f.ev.map(e=>e.text),'```','');if(f.steps.length){L.push('**What to check**','',...f.steps.map(s=>'- '+s),'')}}
+  return L.join('\n');
+}
+async function copy(t){try{await navigator.clipboard.writeText(t);return true}catch{$('#dlgt').value=t;$('#dlg').showModal();$('#dlgt').select();return false}}
+
+/* ---------- routing & events ---------- */
+function go(v){st.view=v;for(const s of document.querySelectorAll('.view'))s.classList.toggle('on',s.id==='v-'+v);for(const a of document.querySelectorAll('#nav a'))a.classList.toggle('on',a.dataset.v===v);if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);
+  if(v==='logs'){if(!$('#lv'))renderLogsShell();else paint()}if(v==='diagnose')drawChart();if(v==='files'&&!$('#fpre'))renderFiles()}
+let firstLoad=true;
+function renderAll(){renderDiagnose();$('#v-logs').innerHTML='';$('#v-files').innerHTML='';renderFacts();const h=location.hash.slice(1);go(firstLoad&&['diagnose','logs','files','facts'].includes(h)?h:'diagnose');firstLoad=false;$('#main').scrollTop=0}
+addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(['diagnose','logs','files','facts'].includes(v))go(v)});
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-fam],[data-l],[data-k],[data-j],[data-c],[data-file],[data-f],#copyrep');if(!t||!D)return;
+  if(t.id==='copyrep'){copy(markdown()).then(ok=>{if(!ok)return;t.textContent='Copied';setTimeout(()=>t.textContent='Copy findings as Markdown',1500)});return}
+  if(t.dataset.fam!==undefined){e.preventDefault();st.fam=t.dataset.fam;$('#v-logs').innerHTML='';go('logs');return}
+  if(t.dataset.l!==undefined){st.lv[+t.dataset.l]=!st.lv[+t.dataset.l];lvButtons();filter();return}
+  if(t.classList.contains('r')){select(+t.dataset.k);return}
+  if(t.dataset.e!==undefined){const ev=D.findings[+t.dataset.k].ev[+t.dataset.e];if(ev.fam){jump({fam:ev.fam,i:ev.i,q:''})}return}
+  if(t.dataset.tj!==undefined){e.preventDefault();const r=D.findings[+t.dataset.k].table[+t.dataset.tj];jump({fam:r.X.name,i:r.i,q:''});return}
+  if(t.dataset.j!==undefined){jump(D.findings[+t.dataset.j].jump);return}
+  if(t.dataset.c!==undefined){st.chart=t.dataset.c;for(const b of document.querySelectorAll('#chips button'))b.classList.toggle('on',b.dataset.c===st.chart);drawChart();return}
+  if(t.dataset.file!==undefined||t.dataset.f!==undefined){e.preventDefault();st.file=t.dataset.file||t.dataset.f;renderFiles();go('files');showFile();return}
+});
+$('#dlgc').onclick=()=>$('#dlg').close();
+$('#pick').addEventListener('change',e=>{if(e.target.files.length)openBlobs([...e.target.files]);e.target.value=''});
+let dc=0;addEventListener('dragenter',e=>{e.preventDefault();dc++;$('#drop').classList.add('on')});addEventListener('dragleave',()=>{if(--dc<=0){dc=0;$('#drop').classList.remove('on')}});addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();dc=0;$('#drop').classList.remove('on');if(e.dataTransfer.files.length)openBlobs([...e.dataTransfer.files])});
+
+/* ---------- synthetic sample ---------- */
+function sample(){
+  let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;const hex=n=>Array.from({length:n},()=>'0123456789abcdef'[Math.floor(rnd()*16)]).join('');const uid=()=>hex(8)+'-'+hex(4)+'-4'+hex(3)+'-a'+hex(3)+'-'+hex(12);
+  const T0=Date.UTC(2026,11,10,15,40,0);const I=t=>new Date(t).toISOString();const A=[],B=[],G=[],N=[];
+  const ln=(arr,t,lv,loc,m)=>arr.push(I(t)+' '+lv.padStart(5)+' '+loc+': '+m);
+  const ty=['GetAppSettings','GetAppSettings','GetMDMConfigurations','GetRegistrationInfo','GetDaemonStatus','GetPackageUpdateInProgress'];
+  for(let t=T0;t<T0+20*60e3;t+=4000){ln(A,t,'DEBUG','actor_ipc::dispatch','Ipc request: '+uid()+'; '+ty[Math.floor(rnd()*ty.length)]);if(rnd()<.05)ln(A,t+40,'DEBUG','actor_connection::controller','Connection healthy state=Connected')}
+  ln(A,T0+1000,'INFO','warp_connection::tunnel','Initiate WARP connection protocol=Masque');
+  const S0=Date.UTC(2026,11,10,16,0,0);
+  for(let t=S0;t<S0+150e3;t+=7){const arr=t<S0+75e3?A:B;ln(arr,t,'DEBUG','actor_ipc::dispatch','Ipc request: '+uid()+'; '+ty[Math.floor(rnd()*ty.length)]);
+    if(rnd()<.006)ln(arr,t+1,'WARN','actor_ipc::handler','IPC client exceeded in-flight request quota; rejecting request id='+uid()+' request_type=GetAppSettings quota=64');
+    if(rnd()<.01)ln(arr,t+2,'DEBUG','actor_ipc::transport::socket','IPC reader task finished client_id=IpcClientId { connection_id: '+uid()+', transport: Socket, process_id: Process { pid: 554222, process_name: "/usr/lib/warp/warp-taskbar (deleted)" } }')}
+  ln(B,S0+192e3,'ERROR','actor_emergency_disconnect::handler','Failed to execute API request err=Cancelled request_id='+uid());
+  const R=Date.UTC(2026,11,10,16,5,55,801);ln(B,R,'INFO','warp::warp_service','Starting WarpService pid=348851 run_id='+uid());ln(B,R+1,'INFO','warp::warp_service','Version: 2026.9.3927.0');ln(B,R+170,'INFO','warp_connection::tunnel','Initiate WARP connection protocol=Masque');
+  for(let t=R+5000;t<R+40*60e3;t+=5000)ln(B,t,'DEBUG','actor_ipc::dispatch','Ipc request: '+uid()+'; GetDaemonStatus');
+  const g=(t,l,p,m)=>G.push('['+I(t)+']['+l+']['+p+'] (Memory: 185135104 bytes) '+m);
+  for(let k=0;k<14;k++){const t=Date.UTC(2026,11,10,16,3,27)+k*9000;g(t,'ERROR',554222,'Error creating IPC client (attempt 1/5): No such file or directory (os error 2)');g(t+40,'INFO',554222,'Window visibility changed: WindowVisibility.visible → WindowVisibility.hidden, bootstrap state: BootstrapState.completed');g(t+150,'INFO',554222,'Window visibility changed: WindowVisibility.hidden → WindowVisibility.visible, bootstrap state: BootstrapState.completed');if(k%3===0)g(t+300,'ERROR',554222,'Bootstrap failed: Error initializing client')}
+  g(R-11000,'INFO',348675,'VersionInfo: version=2026.9.3927.0');
+  for(let t=T0;t<R+40*60e3;t+=15000)N.push(I(t)+' warp-network-health-stats: Network health stats interval_stats=[("15s", MonitorTunnelStats { rtt_ms: '+(6+Math.floor(rnd()*4))+', estimated_loss: 0.0 })]');
+  const f=(name,text)=>({name,size:text.length,bin:false,text});
+  return[f('platform.txt','linux\n'),f('version.txt','Version: 2026.9.3927.0\n\nCommit: 0000000\n'),f('warp-status.txt','Ok(Connected { network_health: NetworkHealthy, edge_connection_source_ip: Some(192.0.2.10) })\n'),f('date.txt','Thu, 10 Dec 2026 16:49:57 +0000\n'),
+    f('warp-settings.txt','Merged configuration:\n(network policy)\tMode: WarpWithDnsOverHttps\n(network policy)\tWARP tunnel protocol: MASQUE\n(derived)\tAlways On: true\n'),f('warp-account.txt','Device ID: 00000000-0000-0000-0000-000000000000\nManaged: true\nAccount: Team { organization: "example-org" }\n'),
+    f('daemon.1.log',A.join('\n')),f('daemon.log',B.join('\n')),f('desktop-svc-sample.log',G.join('\n')),f('network-health-stats.log',N.join('\n')),f('warp-dns-fallbacks.txt','192.0.2.53:53\n')];
+}
+window.wde={openBlobs,loadFiles,get D(){return D}};
+loadFiles(sample(),'sample-diag.zip (synthetic)').then(()=>{D.sample=true;renderDiagnose()});
+}
+</script>
+</body>
+</html>
