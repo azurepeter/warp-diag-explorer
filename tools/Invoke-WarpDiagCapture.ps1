@@ -102,8 +102,8 @@ if ($Headers.ContainsKey('X-Auth-Key')) {
 
 # ---------- API helpers ----------
 function Invoke-Cf {
-    param([string]$Method = 'GET', [string]$Path = '', [hashtable]$Query, $Body, [string]$OutFile)
-    $uri = $base + $Path
+    param([string]$Method = 'GET', [string]$Path = '', [hashtable]$Query, $Body, [string]$OutFile, [string]$Uri)
+    $uri = if ($Uri) { $Uri } else { $base + $Path }
     if ($Query) {
         $qs = ($Query.GetEnumerator() | Where-Object { $null -ne $_.Value -and '' -ne $_.Value } |
             ForEach-Object { [uri]::EscapeDataString($_.Key) + '=' + [uri]::EscapeDataString([string]$_.Value) }) -join '&'
@@ -234,20 +234,30 @@ function Save-Capture($cmd, $dev) {
     $path = Join-Path $OutDir ("{0}{1}_{2}.zip" -f $label, $stamp, $id.Substring(0, [Math]::Min(8, $id.Length)))
     if (Test-Path -LiteralPath $path) { return $path }
 
-    # The API reference doesn't say exactly what {filename} must be. Try the list's filename with its
-    # path kept, then its last segment, each with and without .zip, then "<id>.zip".
-    $seg = { param($s) (($s -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/' }
+    # In practice the list's "filename" is a full URL on a device-scoped endpoint:
+    #   https://api.cloudflare.com/client/v4/accounts/{acct}/dex/devices/{device}/commands/downloads/{file}.zip
+    # Download from it directly, but only if it is this account on api.cloudflare.com, so the
+    # credentials never go anywhere else. Otherwise fall back to the documented
+    # /dex/commands/{id}/downloads/{filename} with a few spellings of the name.
     $cands = [System.Collections.Generic.List[string]]::new()
-    foreach ($n in @($fname, ($fname -split '/')[-1])) {
-        if (-not $n) { continue }
-        $cands.Add((& $seg $n))
-        if ($n -notmatch '\.zip$') { $cands.Add((& $seg ($n + '.zip'))) }
+    $leafOf = $fname
+    if ($fname -match '^https?://') {
+        $u = [uri]$fname
+        if ($u.Scheme -eq 'https' -and $u.Host -eq 'api.cloudflare.com' -and $u.AbsolutePath.StartsWith("/client/v4/accounts/$AccountId/dex/")) { $cands.Add($u.AbsoluteUri) }
+        else { Write-Warning "Ignoring download URL outside this account on api.cloudflare.com: $($u.Host)$($u.AbsolutePath)" }
+        $leafOf = ($u.AbsolutePath -split '/')[-1]
     }
-    $cands.Add([uri]::EscapeDataString("$id.zip"))
+    $seg = { param($s) (($s -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/' }
+    foreach ($n in @($leafOf, ($leafOf -split '/')[-1])) {
+        if (-not $n) { continue }
+        $cands.Add($base + "/$id/downloads/" + (& $seg $n))
+        if ($n -notmatch '\.zip$') { $cands.Add($base + "/$id/downloads/" + (& $seg ($n + '.zip'))) }
+    }
+    $cands.Add($base + "/$id/downloads/" + [uri]::EscapeDataString("$id.zip"))
     $tried = @()
     foreach ($c in ($cands | Select-Object -Unique)) {
         try {
-            Invoke-Cf -Path "/$id/downloads/$c" -OutFile $path
+            Invoke-Cf -Uri $c -OutFile $path
             if ((Get-Item -LiteralPath $path).Length -gt 0) { return $path }
             Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue; $tried += "$c (empty)"
         }
