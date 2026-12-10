@@ -159,6 +159,16 @@ function Get-Prop($o, [string[]]$names) {
     return $null
 }
 
+# The devices endpoint returns one entry per registration, and a laptop can carry many old ones
+# (device_not_connected) next to its live one. Keep one entry per device: the most recently seen
+# eligible registration, or the most recent one if none is eligible. One capture per device also
+# avoids Windows failing a second, concurrent capture.
+function Select-BestRegistration($items) {
+    @($items) | Where-Object { $_ } | Group-Object { Get-Prop $_ 'deviceId', 'deviceName' } | ForEach-Object {
+        $_.Group | Sort-Object @{ Expression = { [bool](Get-Prop $_ 'eligible') }; Descending = $true }, @{ Expression = { [string](Get-Prop $_ 'timestamp') }; Descending = $true } | Select-Object -First 1
+    }
+}
+
 function Get-SafeName([string]$s) { if (-not $s) { return 'device' }; return ($s -replace '[^\w\.-]+', '_').Trim('_') }
 
 # ---------- list mode: devices connected in the last hour ----------
@@ -169,7 +179,7 @@ if ($ListEligible) {
         Write-Warning "More than $MaxDevices devices are connected; only the first $MaxDevices were scanned. Raise -MaxDevices to scan more."
         $found = @($found | Select-Object -First $MaxDevices)
     }
-    $rows = $found | Where-Object { $IncludeIneligible -or (Get-Prop $_ 'eligible') } |
+    $rows = Select-BestRegistration $found | Where-Object { $IncludeIneligible -or (Get-Prop $_ 'eligible') } |
         Where-Object { -not $Platform -or (Get-Prop $_ 'platform') -like "*$Platform*" } |
         ForEach-Object {
             [pscustomobject]@{
@@ -246,7 +256,7 @@ try {
     # ---------- resolve devices ----------
     $targets = [ordered]@{}
     foreach ($t in $terms) {
-        $found = @(Get-Paged '/devices' @{ search = $t })
+        $found = @(Select-BestRegistration (Get-Paged '/devices' @{ search = $t }))
         $exact = @($found | Where-Object { (Get-Prop $_ 'deviceName') -ieq $t -or (Get-Prop $_ 'personEmail') -ieq $t })
         $pick = if ($exact.Count) { $exact } elseif ($found.Count -eq 1) { $found } else { @() }
         if (-not $pick.Count) {
@@ -258,7 +268,7 @@ try {
                 $why = 'not eligible: ' + (Get-Prop $d 'ineligibleReason'); Add-Row $t $d $null 'SKIPPED' $null $why
                 Write-Warning "$t / $(Get-Prop $d 'deviceName') - $why"; continue
             }
-            $key = (Get-Prop $d 'deviceId') + '|' + (Get-Prop $d 'registrationId')
+            $key = Get-Prop $d 'deviceId'
             if (-not $targets.Contains($key)) { $targets[$key] = [pscustomobject]@{ Term = $t; Dev = $d } }
         }
     }
