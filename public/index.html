@@ -532,7 +532,7 @@ function detect(){
   // 8b. crashes: one incident per cascade (a panic logs 3+ lines in the same second), named by its root message.
   {const sysF=/^(xpc-launchd|macos_install|install|syslog|system|kern|journal)/i;const hits=[];
     for(const X of all){const sys=sysF.test(X.name);for(let i=0;i<X.msg.length;i++){const m=X.msg[i];
-      if(sys?(/cloudflare|warp/i.test(m)&&/SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited due to|crashed/i.test(m)):/panicked at|thread '[^']*' panicked|fatal runtime error|stack backtrace:|EXC_BAD_ACCESS|Unhandled exception|segmentation fault/i.test(m))hits.push({X,i,t:X.t[i]})}}
+      if(sys?(/cloudflare|warp/i.test(m)&&/SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited due to (?!exit\(0\)|SIGTERM|SIGKILL|SIGHUP)|crashed/i.test(m)):/panicked at|thread '[^']*' panicked|fatal runtime error|stack backtrace:|EXC_BAD_ACCESS|Unhandled exception|segmentation fault/i.test(m))hits.push({X,i,t:X.t[i]})}}
     hits.sort((a,b)=>a.t-b.t);const inc=[];for(const h of hits){const c=inc[inc.length-1];if(c&&h.X===c.X&&Math.abs(h.t-c.last)<=10e3){c.n++;c.last=h.t}else inc.push({...h,n:1,last:h.t})}
     if(inc.length){
       const what=c=>{const m=c.X.msg[c.i];const loc=(/panicked at ([^\n]+?):?(?:\n|$)/.exec(m)||[])[1];
