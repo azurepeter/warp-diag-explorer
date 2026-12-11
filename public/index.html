@@ -196,15 +196,15 @@ async function readZip(buf,onp){
 }
 
 /* ---------- line parsing ---------- */
-const RE_TR=/^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\]?\s+\[?(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|NOTICE|VERBOSE|CRITICAL)\]?\s+(.*)$/i;
-const RE_BR=/^\[(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\]\s*\[(\w+)\]\s*\[(\d+)(?:\.[^\]]*)?\]\s*(?:\(Memory: \d+ bytes\)\s*)?(.*)$/;
-const RE_MAC=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\s*\[(\w+)\]\[([^\]]*)\]\s?(.*)$/;
-const RE_NL=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\s+([\w:.\-]+):\s(.*)$/;
-const RE_TS=/^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\]?\s+(.*)$/;
+const RE_TR=/^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?\]?\s+\[?(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|NOTICE|VERBOSE|CRITICAL)\]?\s+(.*)$/i;
+const RE_BR=/^\[(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?\]\s*\[(\w+)\]\s*\[(\d+)(?:\.[^\]]*)?\]\s*(?:\(Memory: \d+ bytes\)\s*)?(.*)$/;
+const RE_MAC=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?\s*\[(\w+)\]\[([^\]]*)\]\s?(.*)$/;
+const RE_NL=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?\s+([\w:.\-]+):\s(.*)$/;
+const RE_TS=/^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?\]?\s+(.*)$/;
 // Older Windows app (.NET) logs: 2026-10-15T23:00:26Z|INFO|message |Logger.Name|extra
-const RE_PIPE=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?\|(\w+)\|(.*?)(?:\s*\|([\w.`+<>\-]+)\|(.*))?$/;
+const RE_PIPE=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?\|(\w+)\|(.*?)(?:\s*\|([\w.`+<>\-]+)\|(.*))?$/;
 let tk='',tb=0;
-function ts(s,z){const k=s.slice(0,19);const zz=z&&z!=='Z'?z:'';if(k+zz!==tk){tk=k+zz;tb=Date.parse(k.replace(' ','T')+(zz?(zz.includes(':')?zz:zz.slice(0,3)+':'+zz.slice(3)):'Z'))}const f=s.slice(20);return tb+(f?Math.round(Number('0.'+f.slice(0,3).padEnd(3,'0'))*1000):0)}
+function ts(s,z){const k=s.slice(0,19);const zz=z&&z!=='Z'?(z.length===3?z+':00':z.includes(':')?z:z.slice(0,3)+':'+z.slice(3)):'';if(k+zz!==tk){tk=k+zz;tb=Date.parse(k.replace(' ','T')+(zz||'Z'))}const f=s.slice(20);return tb+(f?Math.round(Number('0.'+f.slice(0,3).padEnd(3,'0'))*1000):0)}
 function splitLoc(r){
   let i=0,sp='';
   for(let g=0;g<6;g++){const m=/^[\w\-]+\{/.exec(r.slice(i,i+80));if(!m)break;let j=i+m[0].length,d=1;while(j<r.length&&d){const c=r.charCodeAt(j);if(c===123)d++;else if(c===125)d--;j++}if(d)break;if(r[j]!==':')break;j+=r[j+1]===' '?2:1;sp+=r.slice(i,j);i=j}
@@ -212,7 +212,7 @@ function splitLoc(r){
   if(m&&(m[1].includes('::')||/^[\w\-]+\]?:\s/.test(r.slice(i,i+140))))return[m[1],r.slice(i+m[0].length),sp];
   return['',r.slice(i),sp];
 }
-function parseJson(l){try{const o=JSON.parse(l);const T=o.timestamp||o.time||o.ts;if(!T)return null;const f=o.fields||{};const msg=(f.message??o.message??o.msg??'')+' '+Object.entries(f).filter(([k])=>k!=='message').map(([k,v])=>k+'='+(typeof v==='string'?v:JSON.stringify(v))).join(' ');const mm=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d:?\d\d)?/.exec(T);if(!mm)return null;return[mm[1],mm[2],String(o.level||'INFO').toUpperCase(),o.target||'',msg.trim()]}catch{return null}}
+function parseJson(l){try{const o=JSON.parse(l);const T=o.timestamp||o.time||o.ts;if(!T)return null;const f=o.fields||{};const msg=(f.message??o.message??o.msg??'')+' '+Object.entries(f).filter(([k])=>k!=='message').map(([k,v])=>k+'='+(typeof v==='string'?v:JSON.stringify(v))).join(' ');const mm=/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?)(Z|[+-]\d\d(?::?\d\d)?)?/.exec(T);if(!mm)return null;return[mm[1],mm[2],String(o.level||'INFO').toUpperCase(),o.target||'',msg.trim()]}catch{return null}}
 function famKey(name){if(/(^|\/)snapshots\//i.test(name)||!/\.log$/i.test(name))return null;let m=/^(.*?)\.(\d+)\.log$/i.exec(name);if(m)return[m[1],+m[2]];m=/^(.*?)\.log\.(\d+)$/i.exec(name);if(m)return[m[1],+m[2]];return[name.replace(/\.log$/i,''),0]}
 function kindOf(b){b=b.toLowerCase().split('/').pop();if(b==='daemon')return'daemon';if(/gui|desktop-svc|taskbar|launcher|cloudflare warp/.test(b))return'gui';if(/^ipc/.test(b))return'ipc';if(/dns/.test(b))return'dns';if(/stats|health/.test(b))return'stats';return'other'}
 async function buildFam(base,parts,tick){
@@ -347,7 +347,7 @@ function detect(){
   const runPids=new Set();for(const l of txt('processes.txt','ps.txt').split('\n')){const m=/^\s*(\d+)\s+\d+\s+Cloudflare WARP\.exe\b/i.exec(l)||/^\s*\S+\s+(\d+)\s.*(?:warp-taskbar|Cloudflare WARP\.app\/|Cloudflare One Client\.app\/)/i.exec(l);if(m)runPids.add(m[1])}
   let gpc=[...gp.entries()];const live=gpc.filter(([k])=>runPids.has(k.split('#')[1]));
   if(live.length)gpc=live;else{const byFam=new Map();for(const[k,e]of gpc){const f=k.split('#')[0];const b=byFam.get(f);if(!b||e.last>b[1].last)byFam.set(f,[k,e])}gpc=[...byFam.values()]}
-  const otherGui=[...new Set(gpc.map(([,e])=>e).filter(e=>e.v&&(starts.length?starts.some(s=>s.v&&s.v!==e.v&&e.last>s.t):F.version&&e.v!==F.version)).map(e=>e.v))];
+  const otherGui=[...new Set(gpc.map(([,e])=>e).filter(e=>{if(!e.v)return false;const s0=starts.filter(s=>s.t<=e.last).pop();const sv=(s0&&s0.v)||F.version;return!!sv&&e.v!==sv}).map(e=>e.v))];
   if(del.size){
     const e=[...del.values()].sort((a,b)=>b.n-a.n)[0];
     add({sev:'crit',id:'stale-gui',title:'The client app was still running an old build that had been deleted from disk',when:[e.first,e.last],
@@ -371,7 +371,7 @@ function detect(){
     const hot=[...sec].filter(([,c])=>c>=30).map(([s])=>s).sort((a,b)=>a-b);
     let cl=[];for(const s of hot){const c=cl[cl.length-1];if(c&&s-c[1]<=30){c[1]=s;c[2]++}else cl.push([s,s,1])}
     cl=cl.filter(c=>c[2]>=5);
-    if(!cl.length&&(peak>=100||quota>0)){if(peak)cl=[[peakS,peakS,1]];else if(qi>=0&&isFinite(dm.t[qi])){const s=Math.floor(dm.t[qi]/1000);cl=[[s,s,1]]}}
+    if(!cl.length&&(peak>=300||quota>0)){if(peak)cl=[[peakS,peakS,1]];else if(qi>=0&&isFinite(dm.t[qi])){const s=Math.floor(dm.t[qi]/1000);cl=[[s,s,1]]}}
     if(cl.length){
       const w=[cl[0][0]*1000,cl[cl.length-1][1]*1000+999];
       const bursts=cl.map(c=>[c[0]*1000,c[1]*1000+999]);
@@ -380,7 +380,8 @@ function detect(){
       let inW=0,mins=new Map();for(const[s,c]of sec){if(bursts.some(b=>s*1000>=b[0]&&s*1000<=b[1]))inW+=c;else{const k=Math.floor(s/60);mins.set(k,(mins.get(k)||0)+c)}}
       const base=[...mins.values()].sort((a,b)=>a-b);const med=base.length?base[Math.floor(base.length/2)]:0;
       const top=[...types].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k,v])=>k+' ×'+nf(v)).join(', ');
-      add({sev:peak>=100||quota>0?'crit':'warn',id:'ipc-storm',title:'The app flooded the daemon with requests: '+nf(peak)+' a second at peak',when:w,
+      const mild=!quota&&peak<300&&inW<1000;
+      add({sev:mild?'info':peak>=100||quota>0?'crit':'warn',id:'ipc-storm',title:mild?'Short bursts of app requests, up to '+nf(peak)+' a second (normal when the app starts or opens settings)':'The app flooded the daemon with requests: '+nf(peak)+' a second at peak',when:w,
         body:[nf(inW)+' requests between '+hms(w[0])+' and '+hms(w[1])+' UTC'+(bursts.length>1?' in '+bursts.length+' bursts ('+bursts.map(b=>hms(b[0])+'–'+hms(b[1])).join(', ')+')':' ('+dur(w[1]-w[0])+')')+'. '+between.join(' ')+' Outside those windows the median is about '+nf(med)+' a minute.'+(quota?' The daemon rejected '+nf(quota)+' requests for going over its in-flight limit':'')+(bq?', dropped '+nf(bq)+' status broadcasts':'')+(disc?', and saw '+nf(disc)+' requests abandoned by the app before it could reply':'')+'.',
           'Most requested: '+top+'. A loop like this keeps the app redrawing and reopening its window, which is what grabs the keyboard and mouse.'],
         ev:qi>=0?[evl(dm,qi)]:[],steps:['Note which app process sent them (see the finding about the old build, if present).','Restart the client app; if it starts again straight away, collect a fresh diag at once, because rotation overwrites logs within minutes.'],
@@ -410,7 +411,7 @@ function detect(){
       else if(sp.some(i=>/panicked/.test(dm.msg[i]))){how='after a crash (panic)';crashes++}
       else if(sp.length){const last=dm.msg[sp[sp.length-1]];const code=(/exit_code=(.+)$/.exec(last)||[])[1];how='after a clean stop at '+hms(dm.t[sp[sp.length-1]])+(code&&!/^Ok/.test(code)?' with exit code '+code:'')+', down '+dur(s.t-dm.t[sp[sp.length-1]])}
       else if(s.t-s.prev>18e4)how='with no stop logged, after '+dur(s.t-s.prev)+' of silence: most likely the machine restarted, shut down, hibernated or lost power (a crashed service comes back within about a minute)';
-      else{how='with no stop logged first (killed or crashed), logs silent for '+dur(s.t-s.prev);crashes++}
+      else{how='with no stop logged first (killed, crashed, or a quick restart of the machine), logs silent for '+dur(s.t-s.prev);crashes++}
       return hms(s.t)+(multi?' on '+iso(s.t).slice(0,10):'')+', pid '+s.pid+(s.v?', '+s.v:'')+': '+how});
     const downs=starts.filter(s=>isFinite(s.prev)&&s.t-s.prev>20e3);
     add({sev:crashes?'warn':starts.length>1?'info':'info',id:'restarts',title:'The WARP service started '+starts.length+(starts.length>1?' times':' time')+' in these logs'+(vs.length>1?', on '+vs.length+' different versions':''),when:[starts[0].t,starts[starts.length-1].t],
@@ -426,27 +427,27 @@ function detect(){
   const guiRef=dm&&isFinite(dm.t0)?dm.t0-864e5:-Infinity;const guiOld=[],guiNow=[];
   for(const X of guiFams){
     const rec=i=>!(X.t[i]<guiRef);
-    const boot0=grep(X,/Bootstrap failed|Error initializing client/i),nod0=grep(X,/DaemonNotRunning|daemon (still )?not available|Error creating IPC client|Failed to connect to (the )?daemon|IPC error|IpcError|Connection refused/i);
+    const boot0=grep(X,/Bootstrap failed|Error initializing client/i),nod0=grep(X,/DaemonNotRunning|daemon (still )?not available|Error creating IPC client|Failed to connect to (the )?daemon|IPC error|IpcError|(?:daemon|ipc|warp[-_]svc)[^\n]{0,80}Connection refused/i).filter(i=>!/Connectivity verifier/i.test(X.msg[i]));
     const boot=boot0.filter(rec),nod=nod0.filter(rec);
     if((boot0.length>=2||nod0.length>=5)&&!(boot.length>=2||nod.length>=5))guiOld.push({X,n:boot0.length+nod0.length,last:X.t[boot0.concat(nod0).sort((a,b)=>a-b).pop()]});
     const vis=grep(X,/Window visibility changed|showWindow: START|hideWindow: START|window (shown|hidden)/i).filter(rec);
     let flap=0,fw=null;for(let a=0,b=0;b<vis.length;b++){while(X.t[vis[b]]-X.t[vis[a]]>60e3)a++;if(b-a+1>flap){flap=b-a+1;fw=[X.t[vis[a]],X.t[vis[b]]]}}
     const pids=new Set(X.loc.filter(l=>/^pid /.test(l)));
-    if(boot.length>=2||nod.length>=5||flap>=6){
+    if(boot.length>=2||nod.length>=5||flap>=10){
       guiNow.push({X,boot,nod,vis,flap,fw,pids});}
   }
   const guiOne=({X,boot,nod,vis,flap,fw,pids})=>{
-      add({sev:flap>=6||boot.length>=5?'warn':'info',id:'gui-'+X.name,title:'The app ('+X.name+') kept failing to talk to the daemon'+(flap>=6?' and kept showing and hiding its window':''),when:firstLast(X,boot.concat(nod).sort((a,b)=>a-b)),
+      add({sev:flap>=10||boot.length>=5?'warn':'info',id:'gui-'+X.name,title:'The app ('+X.name+') kept failing to talk to the daemon'+(flap>=10?' and kept showing and hiding its window':''),when:firstLast(X,boot.concat(nod).sort((a,b)=>a-b)),
         body:[nf(boot.length)+' start-up failures, '+nf(nod.length)+' "daemon not available" or IPC errors'+(vis.length?', '+nf(vis.length)+' window show/hide events (up to '+flap+' in one minute)':'')+(pids.size>1?'. '+pids.size+' app processes appear ('+[...pids].join(', ')+'), so the app was restarted':'')+'.',
           'Each show/hide can take keyboard focus. If the daemon is stopped or upgraded under a running app, the app loops like this until it’s restarted.'],
         ev:boot.slice(0,2).concat(nod.slice(0,2)).map(i=>evl(X,i)),steps:['Line this up with the daemon start times above.','If the window keeps stealing focus, quit the app (kill warp-taskbar on Linux, quit from the menu bar on macOS, Task Manager on Windows), then restart it.'],
         jump:{fam:X.name,q:'Bootstrap failed|IPC|visibility'},span:fw||undefined});
   };
-  const guiBad=g=>g.flap>=6||g.boot.length>=5;
+  const guiBad=g=>g.flap>=10||g.boot.length>=5;
   if(guiNow.length<=3)guiNow.forEach(guiOne);
   else{guiNow.filter(guiBad).slice(0,2).forEach(guiOne);const rest=guiNow.filter(g=>!guiBad(g)||guiNow.filter(guiBad).indexOf(g)>=2);
     if(rest.length)add({sev:rest.some(guiBad)?'warn':'info',id:'gui-many',title:rest.length+' app logs (one per signed-in user) show errors talking to the daemon',
-      body:['This device keeps a GUI log for each person who has signed in, so it is probably shared. Per log: '+rest.sort((a,b)=>(b.nod.length+b.boot.length)-(a.nod.length+a.boot.length)).slice(0,8).map(g=>g.X.name+' '+nf(g.nod.length+g.boot.length)+(g.flap>=6?' (window flapping)':'')).join(', ')+(rest.length>8?' and '+(rest.length-8)+' more':'')+'.',
+      body:['This device keeps a GUI log for each person who has signed in, so it is probably shared. Per log: '+rest.sort((a,b)=>(b.nod.length+b.boot.length)-(a.nod.length+a.boot.length)).slice(0,8).map(g=>g.X.name+' '+nf(g.nod.length+g.boot.length)+(g.flap>=10?' (window flapping)':'')).join(', ')+(rest.length>8?' and '+(rest.length-8)+' more':'')+'.',
         'Scattered IPC errors when a user signs in usually just mean the app started before the service was ready. Look closer only at a log whose errors cluster at the time of the reported problem.'],ev:[],steps:[],jump:{fam:rest[0].X.name,q:'IPC|daemon'}});}
   if(guiOld.length)add({sev:'info',id:'gui-old',title:guiOld.length+' app log'+(guiOld.length>1?'s have':' has')+' only older daemon-connection errors',body:['Nothing from the day before these daemon logs onwards, so they are unlikely to be this problem. Latest: '+guiOld.sort((a,b)=>b.last-a.last).slice(0,5).map(g=>g.X.name+' on '+iso(g.last).slice(0,10)).join(', ')+'.'],ev:[],steps:[]});
 
@@ -463,12 +464,16 @@ function detect(){
   const st2=new Map(),hours=new Map();let snapNear=0;const nearT=dm&&isFinite(dm.t0)?dm.t0-6*36e5:Infinity;
   for(const s of snaps){const ti=s.text.split('\n').slice(0,4).map(l=>(/^\|\s*(.+?)\s*\|$/.exec(l.trim())||[])[1]).find(Boolean);const k=(ti||'(untitled)').replace(/\s+/g,' ');const dm2=/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(s.name.split('/').pop());const st3=dm2?Date.UTC(+dm2[1],dm2[2]-1,+dm2[3],+dm2[4],+dm2[5],+dm2[6]):NaN;if(st3>=nearT)snapNear++;const hk=dm2?dm2[1]+'-'+dm2[2]+'-'+dm2[3]+' '+dm2[4]+':00':'?';hours.set(hk,(hours.get(hk)||0)+1);const e=st2.get(k)||{n:0};e.n++;st2.set(k,e)}
   const heNear=he.filter(i=>dm.t[i]>=nearT).length;
+  // Snapshots are routine (most healthy devices have hundreds); only a burst in the last 2 hours, or a client that
+  // wasn't connected, makes them relevant.
+  const endT=dm&&isFinite(dm.t1)?dm.t1:-Infinity;let snapRecent=0;for(const s of snaps){const m2=/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(s.name.split('/').pop());if(m2&&Date.UTC(+m2[1],m2[2]-1,+m2[3],+m2[4],+m2[5],+m2[6])>=endT-72e5)snapRecent++}
+  const heRecent=he.filter(i=>dm.t[i]>=endT-72e5).length;
   if(he.length||snaps.length){
     const rows=[...st2].sort((a,b)=>b[1].n-a[1].n).slice(0,5).map(([k,e])=>k+' ×'+e.n);
     const bh=[...hours].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([h,c])=>h+' UTC ×'+c);
-    const near=heNear>3||snapNear>=10;
-    add({sev:near?'warn':'info',id:'he',title:(he.length?nf(he.length)+' failed connectivity checks':'')+(he.length&&snaps.length?' and ':'')+(snaps.length?nf(snaps.length)+' failure snapshots':'')+(near?'':' (none near this incident)'),when:firstLast(dm||{t:[]},he),
-      body:[(he.length?'"All Happy Eyeballs checks failed" means the client couldn’t reach Cloudflare’s edge on any address family. Usually a firewall, a captive portal or another VPN. ':'')+(rows.length?'Snapshots: '+rows.join('; ')+'. Busiest hours: '+bh.join(', ')+'.':''),near?'':'They cluster at other times, so they’re probably a separate, earlier network problem (for example a Wi-Fi drop or sleep). Compare those hours with what the user reported.'],
+    const near=heRecent>3||snapRecent>=10||(!F.connected&&(heNear>3||snapNear>=10));
+    add({sev:near?'warn':'info',id:'he',title:(he.length?nf(he.length)+' failed connectivity checks':'')+(he.length&&snaps.length?' and ':'')+(snaps.length?nf(snaps.length)+' failure snapshots':'')+(near?'':' (background, none clustered just before the diag)'),when:firstLast(dm||{t:[]},he),
+      body:[(he.length?'"All Happy Eyeballs checks failed" means the client couldn’t reach Cloudflare’s edge on any address family. Usually a firewall, a captive portal or another VPN. ':'')+(rows.length?'Snapshots: '+rows.join('; ')+'. Busiest hours: '+bh.join(', ')+'.':''),near?'':'Most devices collect these on every network hiccup (sleep, Wi-Fi changes), so a count on its own isn’t a fault. Compare the busiest hours with when the user reported a problem.'],
       ev:he.slice(0,3).map(i=>evl(dm,i)),steps:['Check that UDP 443/500/1701/2408/4500 and TCP 443 to 162.159.0.0/16 and 2606:4700::/32 are allowed (see Cloudflare’s firewall docs).','Compare snapshot dates with when users reported problems.'],jump:dm&&he.length?{fam:dm.name,q:'Happy Eyeballs'}:null});
   }
   const ct=txt('connectivity.txt');
@@ -477,7 +482,7 @@ function detect(){
   const cfails=[];let tep='',okOut4=0;{let sec='',sub='';const CL=ct.split('\n');for(let i=0;i<CL.length;i++){const l=CL[i].trim();if(/^=+$/.test(l)&&CL[i+1]&&/^[A-Za-z]/.test(CL[i+1].trim())&&/^=+$/.test((CL[i+2]||'').trim())){sec=CL[i+1].trim();sub='';i+=2;continue}if(/^(Inside|Outside) Tunnel$/i.test(l)){sub=l;continue}
     if(/^Tunnel Endpoint$/i.test(sec)&&!tep&&l&&!/^-+$/.test(l))tep=l.replace(/^\[|\](:\d+)?$/g,'');
     if(/Outside/i.test(sub)&&/^Trace '[^']+' via \d+\.\d+\.\d+\.\d+:?$/.test(l))okOut4++;
-    const m=/^Error (\w+) '([^']+)'(?: via (\S+?):?)?$/.exec(l);if(m){const why=(CL[i+1]||'').trim();const via=(m[3]||'').replace(/^\[|\]$/g,'');cfails.push({sec,sub,via,what:m[1].toLowerCase()+' '+m[2]+(m[3]?' via '+m[3]:''),v6:/:/.test(m[3]||''),why:/NetworkUnreachable|unreachable/i.test(why)?'network unreachable':/TimedOut|timed out/i.test(why)?'timed out':/10013/.test(why)?'os error 10013':/refused/i.test(why)?'connection refused':(why.slice(0,80)||'error'),raw:l+' '+why.slice(0,160)});i++}
+    const m=/^Error (\w+) '([^']+)'(?: via (\S+?):?)?$/.exec(l);if(m){const why=(CL[i+1]||'').trim();const via=(m[3]||'').replace(/^\[|\]$/g,'');cfails.push({sec,sub,via,what:m[1].toLowerCase()+' '+m[2]+(m[3]?' via '+m[3]:''),v6:/:/.test(m[3]||''),why:/NetworkUnreachable|unreachable/i.test(why)?'network unreachable':/TimedOut|timed out/i.test(why)?'timed out':/10013/.test(why)?'os error 10013':/InvalidCertificate|UnknownIssuer|certificate/i.test(why)?'certificate not trusted':/refused/i.test(why)?'connection refused':(why.slice(0,80)||'error'),raw:l+' '+why.slice(0,160)});i++}
     else if(/^Err\(/.test(l)||/os error 10013/.test(l))cfails.push({sec,sub,what:sec||'check',v6:false,why:l.slice(0,80),raw:l})}}
   if(cfails.length){
     // Seen on every healthy, connected Windows device in a real sample: the outside-tunnel trace aimed at the
@@ -486,11 +491,13 @@ function detect(){
     const noV6path=f=>f.v6&&f.why==='network unreachable'&&(noV6||okOut4>0);
     const harmless=f=>noV6path(f)||toEp(f);
     const real=cfails.filter(f=>!harmless(f));const inside=real.filter(f=>/Inside/i.test(f.sub));
-    const sev=real.some(f=>/10013/.test(f.raw))?'crit':!real.length?'info':(connected&&!inside.length)?'info':'warn';
+    const loopNow=dm?grep(dm,/^Connection experienced runtime error error=TunnelError\(TunDriverStopped\)/,25).length>=20:false;
+    const tlsOut=real.filter(f=>f.why==='certificate not trusted'&&/Outside/i.test(f.sub));
+    const sev=real.some(f=>f.why==='os error 10013'&&!/Outside/i.test(f.sub)&&!loopNow)?'crit':tlsOut.length&&connected&&!inside.length?'warn':!real.length?'info':(connected&&!inside.length)?'info':'warn';
     const lines=cfails.map(f=>(f.sub?f.sub.toLowerCase()+': ':'')+f.what+' ('+f.why+')'+(toEp(f)?', the tunnel’s own endpoint, expected while connected':noV6path(f)?', no IPv6 route here and IPv4 worked':''));
-    add({sev,id:'conn',title:!real.length?'connectivity.txt: only expected failures (the tunnel’s own endpoint, or IPv6 on a network without it)':sev==='info'?'connectivity.txt: '+real.length+' outside-tunnel check'+(real.length>1?'s':'')+' failed while the tunnel was up':'connectivity.txt reports '+real.length+' failed check'+(real.length>1?'s':''),
-      body:['Failed: '+[...new Set(lines)].join('; ')+'.',sev==='crit'?'os error 10013 is Windows refusing the socket: a local firewall or security product is blocking the client.':!real.length?'While connected, the client’s own firewall keeps the tunnel endpoint for the tunnel, so a separate trace to it from outside is refused. This shows up on healthy devices. An IPv6 trace on a network with no IPv6 route fails the same way. Neither is a fault.':sev==='info'?'The tunnel was connected and the inside-tunnel checks passed, so these are background detail, not the fault.':'The built-in test couldn’t reach Cloudflare. Check firewalls, proxies and other VPNs.'],
-      ev:cfails.slice(0,4).map(f=>({text:f.raw.slice(0,240)})),steps:sev==='info'?[]:['Open connectivity.txt in Files for the full trace.'],file:'connectivity.txt'});
+    add({sev,id:'conn',title:tlsOut.length&&sev==='warn'&&!inside.length?'The network outside the tunnel is intercepting TLS: the outside-tunnel check got a certificate it doesn’t trust':!real.length?'connectivity.txt: only expected failures (the tunnel’s own endpoint, or IPv6 on a network without it)':sev==='info'?'connectivity.txt: '+real.length+' outside-tunnel check'+(real.length>1?'s':'')+' failed while the tunnel was up':'connectivity.txt reports '+real.length+' failed check'+(real.length>1?'s':''),
+      body:['Failed: '+[...new Set(lines)].join('; ')+'.',sev==='crit'?'os error 10013 is Windows refusing the socket: a local firewall or security product is blocking the client.':tlsOut.length&&!inside.length?'The tunnel works, but something on this network (a proxy or firewall doing TLS inspection) presents its own certificate to traffic outside the tunnel. That can break registration, captive-portal detection or reconnecting from this network.':!real.length?'While connected, the client’s own firewall keeps the tunnel endpoint for the tunnel, so a separate trace to it from outside is refused. This shows up on healthy devices. An IPv6 trace on a network with no IPv6 route fails the same way. Neither is a fault.':sev==='info'?'The tunnel was connected and the inside-tunnel checks passed, so these are background detail, not the fault.':'The built-in test couldn’t reach Cloudflare. Check firewalls, proxies and other VPNs.'],
+      ev:cfails.slice(0,4).map(f=>({text:f.raw.slice(0,240)})),steps:sev==='info'?[]:tlsOut.length&&!inside.length?['Ask the network owner to exclude the client’s Cloudflare hostnames and IPs from TLS inspection (Cloudflare docs: firewall requirements for the client).']:['Open connectivity.txt in Files for the full trace.'],file:'connectivity.txt'});
   }
 
   // 8. reconnect churn
@@ -517,28 +524,47 @@ function detect(){
     const mx=Math.max(0,...hrs.values());const reasons=new Map();for(const m of dm.msg){const r=/(?:^Disconnecting before reconnect reason=|Disconnected\s*\{\s*reason:\s*)([A-Za-z]+)/.exec(m);if(r)reasons.set(r[1],(reasons.get(r[1])||0)+1)}
     if(mx>=6&&!loop)add({sev:mx>=12?'warn':'info',id:'flap',title:'The tunnel reconnected '+mx+' times in one hour',body:[nf(ini.length)+' connection attempts in total.'+(reasons.size?' Disconnect reasons: '+[...reasons].sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' ×'+v).join(', ')+'.':'')+' Frequent reconnects point at an unstable network, sleep and wake, or another VPN fighting over routes.'],ev:ini.slice(0,3).map(i=>evl(dm,i)),steps:['Compare with route-change logs and network changes.'],jump:{fam:dm.name,q:'Initiate WARP connection|reason'}});}
 
+  // 8b. crashes: one incident per cascade (a panic logs 3+ lines in the same second), named by its root message.
+  {const sysF=/^(xpc-launchd|macos_install|install|syslog|system|kern|journal)/i;const hits=[];
+    for(const X of all){const sys=sysF.test(X.name);for(let i=0;i<X.msg.length;i++){const m=X.msg[i];
+      if(sys?(/cloudflare|warp/i.test(m)&&/SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited due to|crashed/i.test(m)):/panicked at|thread '[^']*' panicked|fatal runtime error|stack backtrace:|EXC_BAD_ACCESS|Unhandled exception|segmentation fault/i.test(m))hits.push({X,i,t:X.t[i]})}}
+    hits.sort((a,b)=>a.t-b.t);const inc=[];for(const h of hits){const c=inc[inc.length-1];if(c&&h.X===c.X&&Math.abs(h.t-c.last)<=10e3){c.n++;c.last=h.t}else inc.push({...h,n:1,last:h.t})}
+    if(inc.length){
+      const what=c=>{const m=c.X.msg[c.i];const loc=(/panicked at ([^\n]+?):?(?:\n|$)/.exec(m)||[])[1];const msg=(m.split('\n')[1]||'').replace(/\s*panic\.(file|line|column)=.*$/,'').trim();return(loc?loc.replace(/:\d+:\d+$/,''):'')+(msg?': '+msg.slice(0,160):loc?'':m.slice(0,160))};
+      const kinds=new Map();for(const c of inc){const k=what(c).replace(/\d+/g,'N');const e=kinds.get(k)||{c,n:0,ts:[]};e.n++;e.ts.push(c.t);kinds.set(k,e)}
+      const all2=inc.map(c=>what(c)).join(' ');const recent=inc.filter(c=>!(c.t<(dm&&isFinite(dm.t0)?dm.t0-864e5:-Infinity)));
+      const tips=[];
+      if(/Firewall engine should be responding|TransactionFailure|FailedToCommit/i.test(all2))tips.push('"Firewall engine should be responding … FailedToCommit": Windows Filtering Platform refused the client’s firewall change, so the service crashed and restarted. Check that the Base Filtering Engine (BFE) service is healthy, and look for endpoint-security or VPN agents that also manage WFP filters.');
+      if(/connection actor has been unresponsive/i.test(all2))tips.push('"connection actor has been unresponsive": the daemon’s own watchdog killed it on purpose because the connection logic stopped responding. Compare with the stall finding and with sleep or network changes at that time.');
+      add({sev:recent.length?'crit':'warn',id:'panic',title:'A WARP process crashed '+(inc.length>1?inc.length+' times':'once')+(recent.length?'':' (not recently)'),when:[inc[0].t,inc[inc.length-1].t],
+        body:[[...kinds.values()].map(e=>e.c.X.name+': '+what(e.c)+' (×'+e.n+', '+e.ts.map(t=>dhm(t)).slice(0,3).join(', ')+(e.ts.length>3?'…':'')+' UTC)').join('. ')+'.',tips.join(' ')||'A panic means the process hit a bug and stopped. The lines just before it show what it was doing.'],
+        ev:inc.slice(0,3).map(c=>evl(c.X,c.i)),steps:['Send the version ('+(F.version||'?')+'), the panic message and this diag to Cloudflare support.','Check the restarts finding: the service normally comes back on its own within seconds.'],
+        jump:{fam:inc[0].X.name,q:'panicked at|SIGSEGV|crashed',i:inc[0].i}});}
+  }
+
   // 9. pattern rules (cross-platform)
   const rules=[
-    {id:'dnscheck',sev:'warn',re:/DNS connectivity check failed/i,title:'DNS connectivity check failed',why:'The client couldn’t resolve its own test name through the local resolver.',steps:['Linux with systemd-resolved: add ResolveUnicastSingleLabel=yes to /etc/systemd/resolved.conf, remove other DNS servers there, then sudo systemctl restart systemd-resolved.','Windows/macOS: look for another DNS filter or VPN (see the software finding).']},
-    {id:'port53',sev:'warn',re:/Unable to bind local UDP socket|AddrInUse|Address already in use|os error 10048/i,title:'Another program is using the DNS port the client needs',why:'Something else is bound to port 53 on localhost, usually another DNS proxy, a VPN, or dnsmasq.',steps:['Linux/macOS: sudo lsof -nP -i :53. Windows: netstat -ano | findstr :53.','Check bound-dns-ports.txt in this diag.']},
+    {id:'dnscheck',sev:'warn',minWarn:10,re:/DNS connectivity check failed/i,title:'DNS connectivity check failed',why:'The client couldn’t resolve its own test name through the local resolver.',steps:['Linux with systemd-resolved: add ResolveUnicastSingleLabel=yes to /etc/systemd/resolved.conf, remove other DNS servers there, then sudo systemctl restart systemd-resolved.','Windows/macOS: look for another DNS filter or VPN (see the software finding).']},
+    {id:'port53',sev:'warn',re:/Unable to bind local UDP socket|AddrInUse|Address already in use|os error 10048/i,skip:/preferred UDP socket|preferred_addr|hickory_net|unable to bind port, attempt/i,title:'Another program is using the DNS port the client needs',why:'Something else is bound to port 53 on localhost, usually another DNS proxy, a VPN, or dnsmasq.',steps:['Linux/macOS: sudo lsof -nP -i :53. Windows: netstat -ano | findstr :53.','Check bound-dns-ports.txt in this diag.']},
     {id:'doh',sev:'warn',re:/DoH request failed|doh.*(BrokenPipe|ConnectError|tcp connect error)/i,title:'DNS-over-HTTPS requests to Cloudflare failed',why:'A firewall or TLS inspection is probably interfering with the client’s DoH traffic.',steps:['Exclude the client’s domains and IPs from TLS inspection and firewall rules (Cloudflare docs: "Firewall" for the One Client).']},
-    {id:'cert',sev:'crit',re:/invalid peer certificate|BadCertificate|UnknownIssuer|certificate verify failed|CERTIFICATE_VERIFY_FAILED|self[- ]signed certificate/i,title:'TLS certificate errors talking to Cloudflare',why:'Something is intercepting TLS (a proxy or inspection device), so the client sees a certificate it doesn’t trust.',steps:['Browse to zero-trust-client.cloudflareclient.com/v0/client_config from the device and check who issued the certificate.','Exclude Cloudflare client endpoints from inspection.']},
+    {id:'cert',sev:'crit',re:/invalid peer certificate|BadCertificate|UnknownIssuer|certificate verify failed|CERTIFICATE_VERIFY_FAILED|self[- ]signed certificate/i,skip:/captive_portal|cloudflarecp\.com|cloudflareportal\.com|Error Tracing|connectivity_check|Network trace failed/i,title:'TLS certificate errors talking to Cloudflare',why:'Something is intercepting TLS (a proxy or inspection device), so the client sees a certificate it doesn’t trust.',steps:['Browse to zero-trust-client.cloudflareclient.com/v0/client_config from the device and check who issued the certificate.','Exclude Cloudflare client endpoints from inspection.']},
     // skip: the connectivity self-test traces the tunnel endpoint from outside the tunnel, which the client's own
     // firewall refuses while connected (10013 on Windows). Those lines are judged by the connectivity.txt finding.
-    {id:'perm',sev:'warn',re:/os error 13\b|PermissionDenied|Operation not permitted|\bEPERM\b/i,skip:/10013|10051|connectivity_check|Network trace failed|Error Tracing|Failed to delete diagnostic file|utilities::fs::limit/i,title:'The daemon was refused permission for a network operation',why:plat==='Windows'?'Windows denied an operation the service needed: usually endpoint security or policy blocking warp-svc.exe.':'On Linux this is usually AppArmor/SELinux, a container without CAP_NET_ADMIN, or /dev/net/tun access. On macOS it can be a system extension that isn’t approved.',steps:[plat==='Windows'?'Check endpoint security and Windows Event Viewer around the time shown for blocks on warp-svc.exe.':'Linux: check auditd/journal for denials. macOS: System Settings > General > Login Items & Extensions > Network Extensions.']},
-    {id:'fw10013',sev:'crit',re:/os error 10013|WSAEACCES|code: 10013\b/i,skip:/connectivity_check|Network trace failed|Error Tracing/i,title:'Windows blocked the client’s sockets (os error 10013)',why:'A local firewall or endpoint security product is denying the client network access.',steps:['Check Windows Defender Firewall and third-party security software for rules that block warp-svc.exe.']},
+    {id:'perm',sev:'warn',minWarn:3,re:/os error 13\b|PermissionDenied|Operation not permitted|\bEPERM\b/i,skip:/10013|10051|connectivity_check|Network trace failed|Error Tracing|Failed to delete diagnostic file|utilities::fs::limit/i,title:'The daemon was refused permission for a network operation',why:plat==='Windows'?'Windows denied an operation the service needed: usually endpoint security or policy blocking warp-svc.exe.':'On Linux this is usually AppArmor/SELinux, a container without CAP_NET_ADMIN, or /dev/net/tun access. On macOS it can be a system extension that isn’t approved.',steps:[plat==='Windows'?'Check endpoint security and Windows Event Viewer around the time shown for blocks on warp-svc.exe.':'Linux: check auditd/journal for denials. macOS: System Settings > General > Login Items & Extensions > Network Extensions.']},
+    {id:'fw10013',sev:'crit',re:/os error 10013|WSAEACCES|code: 10013\b/i,skip:/connectivity_check|Network trace failed|Error Tracing|hickory_net|unable to bind port, attempt/i,title:'Windows blocked the client’s sockets (os error 10013)',why:'A local firewall or endpoint security product is denying the client network access.',steps:['Check Windows Defender Firewall and third-party security software for rules that block warp-svc.exe.']},
     {id:'revoked',sev:'crit',re:/missing device id|code:\s*2019|device (has been )?revoked|registration (was )?(revoked|deleted|not found)/i,title:'The device registration looks revoked or missing',why:'The Cloudflare edge doesn’t recognise this device ID any more.',steps:['Check the device in Zero Trust > My Team > Devices. Un-revoke it, or re-enrol (warp-cli registration delete, then register again).']},
-    {id:'auth',sev:'warn',re:/Authentication Expired|Registration error|401 Unauthorized|invalid (jwt|token)|token (has )?expired/i,title:'Registration or authentication errors',why:'Usually the system clock is off by more than 20 seconds, or the sign-in in the browser wasn’t finished within a minute.',steps:['Check the device clock against date.txt and an NTP source.','Re-run the sign-in.']},
+    {id:'auth',sev:'warn',re:/Authentication Expired|Registration error|401 Unauthorized|invalid (jwt|token)|token (has )?expired/i,skip:/Ignore registration error|RegistrationExists|update DNS records|HResultError/i,title:'Registration or authentication errors',why:'Usually the system clock is off by more than 20 seconds, or the sign-in in the browser wasn’t finished within a minute.',steps:['Check the device clock against date.txt and an NTP source.','Re-run the sign-in.']},
     {id:'fd',sev:'crit',re:/Too many open files|os error 24\b|EMFILE/i,title:'The daemon ran out of file descriptors',why:'The process hit its open-files limit, so new connections and DNS queries fail.',steps:['Check processes.txt for a leak; restart warp-svc; raise LimitNOFILE if a local proxy holds many connections.']},
-    {id:'panic',sev:'crit',re:/panicked at|thread '[^']*' panicked|fatal runtime error|SIGSEGV|segmentation fault|EXC_BAD_ACCESS|Unhandled exception|stack backtrace:/i,title:'A WARP process crashed (panic)',why:'A panic means the process hit a bug and stopped. The lines just before it show what it was doing.',steps:['Note the version and the panic message, and send both to Cloudflare support with this diag.']},
     {id:'ext',sev:'warn',re:/system extension.*(not approved|waiting for user|disabled)|activated waiting for user|NEVPNStatus(Invalid|Disconnected)|network extension.*(denied|failed)/i,title:'macOS network extension isn’t approved or running',why:'Without its approved system extension the client can’t create the tunnel on macOS.',steps:['System Settings > General > Login Items & Extensions: allow Cloudflare WARP. Under MDM, push the system extension and VPN payloads.']},
   ];
-  const scan=all.filter(x=>x.kind!=='gui'||true);
-  for(const r of rules){let hits=[],first=null;for(const X of scan){const ix=grep(X,r.re,5000).filter(i=>!r.skip||!r.skip.test(X.msg[i]));if(ix.length){hits.push([X,ix]);if(!first)first=[X,ix[0]]}}
+  // macOS launchd and install logs cover every process on the machine: only lines about the client count.
+  const sysFam=/^(xpc-launchd|macos_install|install|syslog|system|kern|journal)/i,ours=/cloudflare|warp/i;
+  const scan=all;
+  for(const r of rules){let hits=[],first=null;for(const X of scan){const sys=sysFam.test(X.name);const ix=grep(X,r.re,5000).filter(i=>(!r.skip||!r.skip.test(X.loc[i]+' '+X.msg[i]))&&(!sys||ours.test(X.msg[i])));if(ix.length){hits.push([X,ix]);if(!first)first=[X,ix[0]]}}
     for(const n of['connectivity.txt','dns-check.txt','system-extension-diagnostics.txt','network-extension-config.txt','ne-oslog.txt','warp-diag-log.txt']){if(r.skip&&n==='connectivity.txt')continue;// judged by the connectivity.txt finding
-      const t=txt(n);if(t&&r.re.test(t))hits.push([null,[],n])}
+      const t=txt(n);if(t&&t.split('\n').some(l=>r.re.test(l)&&!(r.skip&&r.skip.test(l))&&(!/^ne-oslog/.test(n)||ours.test(l))))hits.push([null,[],n])}
     if(!hits.length)continue;const n=hits.reduce((a,h)=>a+h[1].length,0);
-    add({sev:r.sev,id:r.id,title:r.title,when:first?[first[0].t[first[1]],first[0].t[first[1]]]:null,body:[r.why+' Seen '+(n?nf(n)+' times in '+hits.filter(h=>h[0]).map(h=>h[0].name).join(', '):'')+(hits.some(h=>h[2])?(n?' and in ':'In ')+hits.filter(h=>h[2]).map(h=>h[2]).join(', '):'')+'.'],
+    add({sev:r.minWarn&&n<r.minWarn&&r.sev==='warn'?'info':r.sev,id:r.id,title:r.title,when:first?[first[0].t[first[1]],first[0].t[first[1]]]:null,body:[r.why+' Seen '+(n?nf(n)+' times in '+hits.filter(h=>h[0]).map(h=>h[0].name).join(', '):'')+(hits.some(h=>h[2])?(n?' and in ':'In ')+hits.filter(h=>h[2]).map(h=>h[2]).join(', '):'')+'.'],
       ev:first?[evl(first[0],first[1])]:[],steps:r.steps,jump:first?{fam:first[0].name,q:'/'+r.re.source+'/',i:first[1]}:null});
   }
 
@@ -563,7 +589,9 @@ function detect(){
 
   // 14. route churn
   const rcF=D.fams.find(x=>/route-change/.test(x.name));if(rcF&&rcF.msg.length){const hrs=new Map();for(let i=0;i<rcF.t.length;i++){const h=Math.floor(rcF.t[i]/36e5);hrs.set(h,(hrs.get(h)||0)+1)}const[mh,mc]=[...hrs].sort((a,b)=>b[1]-a[1])[0];const avg=Math.round(rcF.msg.length/Math.max(1,hrs.size));
-    add({sev:mc>=1500?'warn':'info',id:'routes',title:nf(rcF.msg.length)+' route-table changes in '+dur(rcF.t1-rcF.t0)+(mc>=1500?', up to '+nf(mc)+' in one hour':''),body:['Busiest hour '+dhm(mh*36e5)+' UTC with '+nf(mc)+' changes, average '+nf(avg)+' an hour. Mostly neighbour (ARP/NDP) churn is harmless; repeated default-route changes suggest another VPN or network manager fighting the tunnel.'],ev:[],steps:mc>=1500?['Look in route-change for repeated changes to the same destinations, and check the software finding for other VPNs.']:[],jump:{fam:rcF.name,q:''}});}
+    let dfl=0,dflH=new Map();for(let i=0;i<rcF.msg.length;i++)if(/Destination: (?:0\.0\.0\.0\/0|::\/0);/.test(rcF.msg[i])){dfl++;const h=Math.floor(rcF.t[i]/36e5);dflH.set(h,(dflH.get(h)||0)+1)}const dmx=Math.max(0,...dflH.values());
+    // Most churn is the client adding its own split-tunnel routes on every (re)connect; only default-route fights matter.
+    add({sev:dmx>=20&&!loop?'warn':'info',id:'routes',title:dmx>=20&&!loop?'The default route changed '+nf(dfl)+' times, up to '+dmx+' in one hour':nf(rcF.msg.length)+' route-table changes in '+dur(rcF.t1-rcF.t0),body:['Busiest hour '+dhm(mh*36e5)+' UTC with '+nf(mc)+' changes, average '+nf(avg)+' an hour. '+(dfl?nf(dfl)+' changes touched the default route (up to '+dmx+' in one hour). ':'None touched the default route. ')+'Most churn is the client adding its own split-tunnel routes on every reconnect, or neighbour (ARP/NDP) updates, which is harmless. Repeated default-route changes suggest another VPN or network manager fighting the tunnel.'],ev:[],steps:dmx>=20?['Look in route-change for repeated changes to the same destinations, and check the software finding for other VPNs.']:[],jump:{fam:rcF.name,q:''}});}
 
   // 15. other network/security software
   const sw=/\b(GlobalProtect|PanGP[AS]|AnyConnect|Cisco Secure Client|vpnagent|vpnui|FortiClient|FortiSSLVPN|Fortinet|OpenVPN|openvpnserv|WireGuard|wg-quick|Mullvad|ExpressVPN|NordVPN|Tailscale|tailscaled|ZeroTier|Zscaler|ZSATunnel|Netskope|nsdiag|stAgent|Umbrella|OpenDNS|Forcepoint|SophosNetFilter|Sophos|ESET Cyber|AWSVPNClient|Pulse Secure|Ivanti|Check Point|Endpoint Security VPN|strongSwan|charon|NetworkManager-openvpn|Little Snitch|LuLu\b|dnscrypt|AdGuard|Pi-hole|dnsmasq)/ig;
@@ -593,7 +621,7 @@ function detect(){
 
 /* ---------- render: diagnose ---------- */
 function headline(){
-  const f=D.findings;const c=f.filter(x=>x.sev==='crit');const has=id=>f.some(x=>x.id===id);
+  const f=D.findings;const c=f.filter(x=>x.sev==='crit');const has=id=>f.some(x=>x.id===id&&x.sev!=='info');
   if(!D.fams.some(X=>X.kind==='daemon'&&X.msg.length)&&!D.facts.version)return['No WARP daemon logs found in this file','A warp-diag zip normally holds daemon.log, version.txt and warp-status.txt. Check that this is the zip warp-diag produced (warp-debugging-info-*.zip), or a remote capture downloaded from the dashboard.'];
   if(has('stale-gui')&&has('ipc-storm'))return['An upgraded client left the old app running, and it flooded the daemon with requests','The tunnel itself stayed up. The app (GUI) was an older build whose file had been replaced on disk. It hammered the daemon over IPC, got rejected, and kept redrawing and reopening its window. That matches "Unable to Connect / IPC error" flashing and the window taking focus. Restarting the app fixes it.'];
   const pri=['stale-gui','ipc-storm','fw10013','cert','revoked','fd','panic','tunloop','badver','conn','status'];const rank=x=>{const p=pri.indexOf(x.id);return p<0?pri.length:p};

@@ -149,4 +149,64 @@ $wl = @{
   'sysinfo.json' = '{"uptime": 90000, "long_os_version": "Windows 11 Pro 24H2", "kernel_version": "26200", "host_name": "PC-TEST02", "total_memory": 17179869184}'
 }
 New-Zip (Join-Path $Out 'winloop.zip') $wl
+
+# ---------------- macOS: healthy, with system-log noise that must NOT be reported (made-up values) ----------------
+# Other apps crashing or being refused in launchd/install logs, the captive-portal probe meeting TLS inspection,
+# a UDP source-port clash, the app's connectivity verifier being refused, and install.log's two-digit timezone.
+$b = [datetime]::SpecifyKind([datetime]'2026-12-10T08:00:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=411 run_id=m'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+for ($m = 1; $m -lt 60; $m += 5) { $d.Add((L $b.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+$d.Add((L $b.AddMinutes(10) 'WARN' 'warp_edge::socket::udp' 'Failed to bind to preferred UDP socket err=Os { code: 48, kind: AddrInUse, message: "Address already in use" } preferred_addr=192.0.2.20:50564'))
+$d.Add((L $b.AddMinutes(12) 'WARN' 'captive_portal::detections::transport' 'HTTPS test request failed error=Tls(Custom { kind: InvalidData, error: InvalidCertificate(UnknownIssuer) }) host="cloudflarecp.com"'))
+$xpc = @(
+  (L $b.AddMinutes(20) 'INFO' 'xpc' '(system/com.example.helper [8123]) <Notice>: exited due to SIGSEGV | sent by exc handler[8123], ran for 1000ms')
+  (L $b.AddMinutes(21) 'INFO' 'xpc' '(gui/501 [9001]) <Warning>: failed activation: name = com.example.agent, error = 1: Operation not permitted')
+) -join "`n"
+$inst = @(
+  '2026-12-04 11:38:54+01 mac-test2 installd[700]: PackageKit: ----- Begin install -----'
+  '2026-12-04 11:38:55+01 mac-test2 installd[700]: PackageKit: Installed "Cloudflare WARP" (2026.9.4083.0)'
+  '2026-12-04 11:39:00+01 mac-test2 softwareupdated[705]: example: Too many open files in some other process'
+) -join "`n"
+$mg = @(
+  '[2026-12-10T08:05:00.000Z][INFO][2700] VersionInfo: version=2026.9.4083.0'
+  '[2026-12-10T08:06:00.000Z][ERROR][2700] Connectivity verifier: socket error: SocketException: Connection refused (OS Error: Connection refused, errno = 61), address = help.example.com, port = 63672'
+) -join "`n"
+$mn = @{
+  'platform.txt' = "macOS`n"
+  'version.txt' = "Version: 2026.9.4083.0`n"
+  'warp-status.txt' = "Ok(Connected { network_health: NetworkHealthy })`n"
+  'date.txt' = "Thu, 10 Dec 2026 09:00:00 +0000`n"
+  'daemon.log' = ($d -join "`n") + "`n"
+  'xpc-launchd.log' = $xpc + "`n"
+  'macos_install.log' = $inst + "`n"
+  'gui-log-testuser.log' = (@($mg) * 6 -join "`n") + "`n"
+  'sysinfo.json' = '{"uptime": 86400, "distribution_id": "macos", "kernel_version": "24.2.0", "host_name": "mac-test2.local"}'
+}
+New-Zip (Join-Path $Out 'macnoise.zip') $mn
+
+# ---------------- Windows: daemon crash from a Windows Filtering Platform commit failure (made-up values) ----------------
+$b = [datetime]::SpecifyKind([datetime]'2026-12-10T07:00:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=7001 run_id=p'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+$t = $b.AddMinutes(30)
+$d.Add((L $t 'ERROR' 'no-filter' "panicked at warp-connection\src\tunnel\mod.rs:711:14:"))
+$d.Add('Firewall engine should be responding: ApplyError(TransactionFailure(FailedToCommit)) panic.file="warp-connection\\src\\tunnel\\mod.rs"')
+$d.Add((L $t 'ERROR' 'no-filter' "panicked at warp\src\warp_service.rs:287:25:"))
+$d.Add('Actor [connection] panicked unexpectedly: task 55 panicked with message "Firewall engine should be responding"')
+$d.Add((L $t.AddMilliseconds(5) 'ERROR' 'no-filter' "panicked at warp\src\warp_service.rs:360:21:"))
+$d.Add('Critical task unexpectedly stopped')
+$d.Add((L $t.AddSeconds(4) 'INFO' 'warp::warp_service' 'Starting WarpService pid=7002 run_id=q'))
+$d.Add((L $t.AddSeconds(4).AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+$wp = @{
+  'platform.txt' = "windows`r`n"
+  'version.txt' = "2026.9.4083.0`r`n"
+  'warp-status.txt' = "Ok(Connected { network_health: NetworkHealthy })`r`n"
+  'date.txt' = "Thu, 10 Dec 2026 08:00:00 +0000`r`n"
+  'daemon.log' = ($d -join "`r`n") + "`r`n"
+  'warp-diag-log.txt' = "2026-12-10T08:00:01.000Z DEBUG hickory_net::udp::udp_stream: unable to bind port, attempt: 0: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)`r`n"
+}
+New-Zip (Join-Path $Out 'winpanic.zip') $wp
 Get-ChildItem $Out -Filter *.zip | Select-Object Name, Length
