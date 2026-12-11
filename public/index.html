@@ -535,17 +535,17 @@ function detect(){
       if(sys?(/cloudflare|warp/i.test(m)&&/SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited due to (?!exit\(0\)|SIGTERM|SIGKILL|SIGHUP)|crashed/i.test(m)):/panicked at|thread '[^']*' panicked|fatal runtime error|stack backtrace:|EXC_BAD_ACCESS|Unhandled exception|segmentation fault/i.test(m))hits.push({X,i,t:X.t[i]})}}
     hits.sort((a,b)=>a.t-b.t);const inc=[];for(const h of hits){const c=inc[inc.length-1];if(c&&h.X===c.X&&Math.abs(h.t-c.last)<=10e3){c.n++;c.last=h.t}else inc.push({...h,n:1,last:h.t})}
     if(inc.length){
-      const what=c=>{const m=c.X.msg[c.i];const loc=(/panicked at ([^\n]+?):?(?:\n|$)/.exec(m)||[])[1];
+      const what=c=>{const m=c.X.msg[c.i];const loc=(/panicked at (\S+?):?(?:\s|$)/.exec(m)||[])[1];
         // a cascade wraps the real reason: prefer the innermost 'panicked with message "…"', then 'Panicking because …'
         const inner=(/with message \\?"([^"\\]+)/.exec(m)||/(Panicking because [^"\n]+)/.exec(m)||/(Firewall engine should be responding[^"\n]*)/.exec(m)||[])[1];
-        const msg=(inner||(m.split('\n')[1]||'')).replace(/\s*panic\.(file|line|column)=.*$/,'').replace(/\btask \d+\b/g,'task').trim();return(loc?loc.replace(/:\d+:\d+$/,''):'')+(msg?': '+msg.slice(0,160):loc?'':m.slice(0,160))};
+        const msg=(inner||(m.split('\n')[1]||'')).replace(/\s*panic\.(file|line|column)=.*$/,'').replace(/\btask \d+\b/g,'task').replace(/^\s*\d+: <unknown>[\s\S]*$|^\s*backtrace=[\s\S]*$/,'').trim();return(loc?loc.replace(/:\d+:\d+$/,''):'')+(msg?': '+msg.slice(0,160):loc?'':m.slice(0,160))};
       const kinds=new Map();for(const c of inc){const k=what(c).replace(/\d+/g,'N');const e=kinds.get(k)||{c,n:0,ts:[]};e.n++;e.ts.push(c.t);kinds.set(k,e)}
       const all2=inc.map(c=>what(c)).join(' ');const recent=inc.filter(c=>!(c.t<(dm&&isFinite(dm.t0)?dm.t0-864e5:-Infinity)));
       const tips=[];
       if(/Firewall engine should be responding|TransactionFailure|FailedToCommit/i.test(all2))tips.push('"Firewall engine should be responding … FailedToCommit": Windows Filtering Platform refused the client’s firewall change, so the service crashed and restarted. Check that the Base Filtering Engine (BFE) service is healthy, and look for endpoint-security or VPN agents that also manage WFP filters.');
       if(/connection actor has been unresponsive/i.test(all2))tips.push('"connection actor has been unresponsive": the daemon’s own watchdog killed it on purpose because the connection logic stopped responding. Compare with the stall finding and with sleep or network changes at that time.');
       if(/os error 1455|paging file is too small/i.test(all2))tips.push('"The paging file is too small" (os error 1455): Windows ran out of memory to commit, and the client crashed as a result. Check memory use and the page-file size on this machine; this isn’t a client bug as such.');
-      add({sev:recent.length?'crit':'warn',id:'panic',kinds:[...new Set([...kinds.values()].map(e=>what(e.c).replace(/\\/g,'/').replace(/^[^:]*\.rs: (?=.)/,'')))],title:'A WARP process crashed '+(inc.length>1?inc.length+' times':'once')+(recent.length?'':' (not recently)'),when:[inc[0].t,inc[inc.length-1].t],
+      add({sev:recent.length?'crit':'warn',id:'panic',kinds:[...new Set([...kinds.values()].map(e=>what(e.c).replace(/\\/g,'/').replace(/^(?:[A-Za-z]:)?[^:]*\.rs(?::\d+)*: (?=.)/,'')))],title:'A WARP process crashed '+(inc.length>1?inc.length+' times':'once')+(recent.length?'':' (not recently)'),when:[inc[0].t,inc[inc.length-1].t],
         body:[[...kinds.values()].map(e=>e.c.X.name+': '+what(e.c)+' (×'+e.n+', '+e.ts.map(t=>dhm(t)).slice(0,3).join(', ')+(e.ts.length>3?'…':'')+' UTC)').join('. ')+'.',tips.join(' ')||'A panic means the process hit a bug and stopped. The lines just before it show what it was doing.'],
         ev:inc.slice(0,3).map(c=>evl(c.X,c.i)),steps:['Send the version ('+(F.version||'?')+'), the panic message and this diag to Cloudflare support.','Check the restarts finding: the service normally comes back on its own within seconds.'],
         jump:{fam:inc[0].X.name,q:'panicked at|SIGSEGV|crashed',i:inc[0].i}});}
