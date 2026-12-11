@@ -152,6 +152,7 @@ dialog textarea{width:100%;height:50vh;font:12px 'JetBrains Mono',monospace;back
 <div class="drop" id="drop">Drop the warp-diag zip</div>
 <div class="tip" id="tip"></div>
 <dialog id="dlg"><p>Copy was blocked by the browser. Select all and copy this instead:</p><textarea id="dlgt" readonly></textarea><p><button id="dlgc">Close</button></p></dialog>
+<dialog id="mail"><h2 style="margin:0 0 6px">Email for Cloudflare Support</h2><p class="note" id="mailn">Plain text, ready to paste into an email or a support case. Attach the warp-diag zip(s) it mentions.</p><p><label><input type="checkbox" id="mailp" checked> Hide personal details (host names, user names, emails, home folders). Device IDs stay so Cloudflare can find the device.</label></p><textarea id="mailt" spellcheck="false"></textarea><p class="acts"><button id="mailc" type="button">Copy email</button><button id="mailx" type="button">Close</button></p></dialog>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -334,7 +335,7 @@ function detect(){
 
   // daemon starts and upgrades
   const starts=[];
-  if(dm)for(let i=0;i<dm.msg.length;i++){const m=dm.msg[i];if(/^Starting WarpService\b|^WARP daemon starting|^Starting warp[- ]svc/i.test(m)){let v='';for(let j=i;j<Math.min(i+60,dm.msg.length);j++){const mm=/^Version:\s*(\S+)/.exec(dm.msg[j])||/\bversion[=:]\s*"?(\d{4}\.\d+\.\d+(?:\.\d+)?)/i.exec(dm.msg[j]);if(mm){v=mm[1];break}}starts.push({i,t:dm.t[i],pid:(/pid=(\d+)/.exec(m)||[])[1]||'',v,prev:(()=>{let j=i-1;while(j>0&&dm.t[i]-dm.t[j]<3000&&/^Starting warp|arguments|Console display state|^Version:/i.test(dm.msg[j]))j--;return j>=0?dm.t[j]:NaN})()})}}
+  if(dm)for(let i=0;i<dm.msg.length;i++){const m=dm.msg[i];if(/^Starting WarpService\b|^WARP daemon starting|^Starting warp[- ]svc/i.test(m)){let v='';for(let j=i;j<Math.min(i+60,dm.msg.length);j++){const mm=/^Version:\s*(\S+)/.exec(dm.msg[j])||/\bversion[=:]\s*"?(\d{4}\.\d+\.\d+(?:\.\d+)?)/i.exec(dm.msg[j]);if(mm){v=mm[1];break}}starts.push({i,t:dm.t[i],pid:(/pid=(\d+)/.exec(m)||[])[1]||'',v,prev:(()=>{let j=i-1;while(j>0&&dm.t[i]-dm.t[j]<5000&&(/^Starting warp|arguments|Console display state|^Version:|user presence|screen turned|power (state|setting)|session (change|logon|unlock)/i.test(dm.msg[j])||/^warp_svc(::windows)?$/.test(dm.loc[j])))j--;return j>=0?dm.t[j]:NaN})()})}}
 
   // 1. GUI running from a replaced binary / GUI vs daemon version
   const del=new Map();
@@ -347,7 +348,9 @@ function detect(){
   const runPids=new Set();for(const l of txt('processes.txt','ps.txt').split('\n')){const m=/^\s*(\d+)\s+\d+\s+Cloudflare WARP\.exe\b/i.exec(l)||/^\s*\S+\s+(\d+)\s.*(?:warp-taskbar|Cloudflare WARP\.app\/|Cloudflare One Client\.app\/)/i.exec(l);if(m)runPids.add(m[1])}
   let gpc=[...gp.entries()];const live=gpc.filter(([k])=>runPids.has(k.split('#')[1]));
   if(live.length)gpc=live;else{const byFam=new Map();for(const[k,e]of gpc){const f=k.split('#')[0];const b=byFam.get(f);if(!b||e.last>b[1].last)byFam.set(f,[k,e])}gpc=[...byFam.values()]}
-  const otherGui=[...new Set(gpc.map(([,e])=>e).filter(e=>{if(!e.v)return false;const s0=starts.filter(s=>s.t<=e.last).pop();const sv=(s0&&s0.v)||F.version;return!!sv&&e.v!==sv}).map(e=>e.v))];
+  // Without a running pid, an app log that ended before the daemon logs begin can't be compared with anything:
+  // shared desks keep months-old per-user GUI logs from before an upgrade.
+  const otherGui=[...new Set(gpc.map(([,e])=>e).filter(e=>{if(!e.v)return false;if(!live.length&&(!dm||!(e.last>=dm.t0)))return false;const s0=starts.filter(s=>s.t<=e.last).pop();const sv=(s0&&s0.v)||F.version;return!!sv&&e.v!==sv}).map(e=>e.v))];
   if(del.size){
     const e=[...del.values()].sort((a,b)=>b.n-a.n)[0];
     add({sev:'crit',id:'stale-gui',title:'The client app was still running an old build that had been deleted from disk',when:[e.first,e.last],
@@ -404,13 +407,13 @@ function detect(){
   // 4. daemon restarts, gaps, upgrades
   if(starts.length){
     const vs=[...new Set(starts.map(s=>s.v).filter(Boolean))];
-    const stops=grep(dm,/^Service stopped\b|^Dropping WarpService|panicked at|Received (SIGTERM|SIGINT|signal)|^(WARP )?service (is )?stopping/i);
+    const stops=grep(dm,/^Service stopped\b|^Dropping WarpService|panicked at|JoinError::Panic|encountered a fatal error|Received (SIGTERM|SIGINT|signal)|^(WARP )?service (is )?stopping/i);
     let crashes=0;
     const desc=starts.map((s,k)=>{const from=k?starts[k-1].i:-1;const sp=stops.filter(i=>i>from&&i<s.i);let how='';
       if(!isFinite(s.prev))how='first start in these logs';
-      else if(sp.some(i=>/panicked/.test(dm.msg[i]))){how='after a crash (panic)';crashes++}
+      else if(sp.some(i=>/panicked|JoinError::Panic|fatal error/.test(dm.msg[i]))){how='after a crash (panic)';crashes++}
       else if(sp.length){const last=dm.msg[sp[sp.length-1]];const code=(/exit_code=(.+)$/.exec(last)||[])[1];how='after a clean stop at '+hms(dm.t[sp[sp.length-1]])+(code&&!/^Ok/.test(code)?' with exit code '+code:'')+', down '+dur(s.t-dm.t[sp[sp.length-1]])}
-      else if(s.t-s.prev>18e4)how='with no stop logged, after '+dur(s.t-s.prev)+' of silence: most likely the machine restarted, shut down, hibernated or lost power (a crashed service comes back within about a minute)';
+      else if(s.t-s.prev>3e4)how='with no stop logged, after '+dur(s.t-s.prev)+' of silence: most likely the machine restarted, shut down, hibernated or lost power (a crash normally logs a panic first, or comes back within seconds)';
       else{how='with no stop logged first (killed, crashed, or a quick restart of the machine), logs silent for '+dur(s.t-s.prev);crashes++}
       return hms(s.t)+(multi?' on '+iso(s.t).slice(0,10):'')+', pid '+s.pid+(s.v?', '+s.v:'')+': '+how});
     const downs=starts.filter(s=>isFinite(s.prev)&&s.t-s.prev>20e3);
@@ -494,10 +497,12 @@ function detect(){
     const loopNow=dm?grep(dm,/^Connection experienced runtime error error=TunnelError\(TunDriverStopped\)/,25).length>=20:false;
     const tlsOut=real.filter(f=>f.why==='certificate not trusted'&&/Outside/i.test(f.sub));
     const sev=real.some(f=>f.why==='os error 10013'&&!/Outside/i.test(f.sub)&&!loopNow)?'crit':tlsOut.length&&connected&&!inside.length?'warn':!real.length?'info':(connected&&!inside.length)?'info':'warn';
+    // every trace through the tunnel timed out while the client said Connected: traffic isn't getting through the tunnel
+    const inTO=connected&&inside.length>=2&&inside.every(f=>f.why==='timed out');
     const lines=cfails.map(f=>(f.sub?f.sub.toLowerCase()+': ':'')+f.what+' ('+f.why+')'+(toEp(f)?', the tunnel’s own endpoint, expected while connected':noV6path(f)?', no IPv6 route here and IPv4 worked':''));
-    add({sev,id:'conn',title:tlsOut.length&&sev==='warn'&&!inside.length?'The network outside the tunnel is intercepting TLS: the outside-tunnel check got a certificate it doesn’t trust':!real.length?'connectivity.txt: only expected failures (the tunnel’s own endpoint, or IPv6 on a network without it)':sev==='info'?'connectivity.txt: '+real.length+' outside-tunnel check'+(real.length>1?'s':'')+' failed while the tunnel was up':'connectivity.txt reports '+real.length+' failed check'+(real.length>1?'s':''),
-      body:['Failed: '+[...new Set(lines)].join('; ')+'.',sev==='crit'?'os error 10013 is Windows refusing the socket: a local firewall or security product is blocking the client.':tlsOut.length&&!inside.length?'The tunnel works, but something on this network (a proxy or firewall doing TLS inspection) presents its own certificate to traffic outside the tunnel. That can break registration, captive-portal detection or reconnecting from this network.':!real.length?'While connected, the client’s own firewall keeps the tunnel endpoint for the tunnel, so a separate trace to it from outside is refused. This shows up on healthy devices. An IPv6 trace on a network with no IPv6 route fails the same way. Neither is a fault.':sev==='info'?'The tunnel was connected and the inside-tunnel checks passed, so these are background detail, not the fault.':'The built-in test couldn’t reach Cloudflare. Check firewalls, proxies and other VPNs.'],
-      ev:cfails.slice(0,4).map(f=>({text:f.raw.slice(0,240)})),steps:sev==='info'?[]:tlsOut.length&&!inside.length?['Ask the network owner to exclude the client’s Cloudflare hostnames and IPs from TLS inspection (Cloudflare docs: firewall requirements for the client).']:['Open connectivity.txt in Files for the full trace.'],file:'connectivity.txt'});
+    add({sev,id:inTO?'conn-in':'conn',title:inTO?'Every check through the tunnel timed out, although the client said it was connected':tlsOut.length&&sev==='warn'&&!inside.length?'The network outside the tunnel is intercepting TLS: the outside-tunnel check got a certificate it doesn’t trust':!real.length?'connectivity.txt: only expected failures (the tunnel’s own endpoint, or IPv6 on a network without it)':sev==='info'?'connectivity.txt: '+real.length+' outside-tunnel check'+(real.length>1?'s':'')+' failed while the tunnel was up':'connectivity.txt reports '+real.length+' failed check'+(real.length>1?'s':''),
+      body:['Failed: '+[...new Set(lines)].join('; ')+'.',inTO?'DNS through the tunnel answered, but HTTPS to Cloudflare’s check host through the tunnel timed out on every address. Common causes: large packets dropped on the path (an MTU problem, often on hotel, mobile or nested-VPN networks), a firewall or Gateway policy that blocks the check host, or the tunnel reconnecting while warp-diag ran.':sev==='crit'?'os error 10013 is Windows refusing the socket: a local firewall or security product is blocking the client.':tlsOut.length&&!inside.length?'The tunnel works, but something on this network (a proxy or firewall doing TLS inspection) presents its own certificate to traffic outside the tunnel. That can break registration, captive-portal detection or reconnecting from this network.':!real.length?'While connected, the client’s own firewall keeps the tunnel endpoint for the tunnel, so a separate trace to it from outside is refused. This shows up on healthy devices. An IPv6 trace on a network with no IPv6 route fails the same way. Neither is a fault.':sev==='info'?'The tunnel was connected and the inside-tunnel checks passed, so these are background detail, not the fault.':'The built-in test couldn’t reach Cloudflare. Check firewalls, proxies and other VPNs.'],
+      ev:cfails.slice(0,4).map(f=>({text:f.raw.slice(0,240)})),steps:inTO?['Compare with the reconnect and tunnel-loop findings around the time the diag ran.','From the device while connected, open https://connectivity.cloudflareclient.com/cdn-cgi/trace; if it hangs, try the other tunnel protocol (MASQUE or WireGuard) in the device profile.']:sev==='info'?[]:tlsOut.length&&!inside.length?['Ask the network owner to exclude the client’s Cloudflare hostnames and IPs from TLS inspection (Cloudflare docs: firewall requirements for the client).']:['Open connectivity.txt in Files for the full trace.'],file:'connectivity.txt'});
   }
 
   // 8. reconnect churn
@@ -530,13 +535,17 @@ function detect(){
       if(sys?(/cloudflare|warp/i.test(m)&&/SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited due to|crashed/i.test(m)):/panicked at|thread '[^']*' panicked|fatal runtime error|stack backtrace:|EXC_BAD_ACCESS|Unhandled exception|segmentation fault/i.test(m))hits.push({X,i,t:X.t[i]})}}
     hits.sort((a,b)=>a.t-b.t);const inc=[];for(const h of hits){const c=inc[inc.length-1];if(c&&h.X===c.X&&Math.abs(h.t-c.last)<=10e3){c.n++;c.last=h.t}else inc.push({...h,n:1,last:h.t})}
     if(inc.length){
-      const what=c=>{const m=c.X.msg[c.i];const loc=(/panicked at ([^\n]+?):?(?:\n|$)/.exec(m)||[])[1];const msg=(m.split('\n')[1]||'').replace(/\s*panic\.(file|line|column)=.*$/,'').trim();return(loc?loc.replace(/:\d+:\d+$/,''):'')+(msg?': '+msg.slice(0,160):loc?'':m.slice(0,160))};
+      const what=c=>{const m=c.X.msg[c.i];const loc=(/panicked at ([^\n]+?):?(?:\n|$)/.exec(m)||[])[1];
+        // a cascade wraps the real reason: prefer the innermost 'panicked with message "…"', then 'Panicking because …'
+        const inner=(/with message \\?"([^"\\]+)/.exec(m)||/(Panicking because [^"\n]+)/.exec(m)||/(Firewall engine should be responding[^"\n]*)/.exec(m)||[])[1];
+        const msg=(inner||(m.split('\n')[1]||'')).replace(/\s*panic\.(file|line|column)=.*$/,'').replace(/\btask \d+\b/g,'task').trim();return(loc?loc.replace(/:\d+:\d+$/,''):'')+(msg?': '+msg.slice(0,160):loc?'':m.slice(0,160))};
       const kinds=new Map();for(const c of inc){const k=what(c).replace(/\d+/g,'N');const e=kinds.get(k)||{c,n:0,ts:[]};e.n++;e.ts.push(c.t);kinds.set(k,e)}
       const all2=inc.map(c=>what(c)).join(' ');const recent=inc.filter(c=>!(c.t<(dm&&isFinite(dm.t0)?dm.t0-864e5:-Infinity)));
       const tips=[];
       if(/Firewall engine should be responding|TransactionFailure|FailedToCommit/i.test(all2))tips.push('"Firewall engine should be responding … FailedToCommit": Windows Filtering Platform refused the client’s firewall change, so the service crashed and restarted. Check that the Base Filtering Engine (BFE) service is healthy, and look for endpoint-security or VPN agents that also manage WFP filters.');
       if(/connection actor has been unresponsive/i.test(all2))tips.push('"connection actor has been unresponsive": the daemon’s own watchdog killed it on purpose because the connection logic stopped responding. Compare with the stall finding and with sleep or network changes at that time.');
-      add({sev:recent.length?'crit':'warn',id:'panic',title:'A WARP process crashed '+(inc.length>1?inc.length+' times':'once')+(recent.length?'':' (not recently)'),when:[inc[0].t,inc[inc.length-1].t],
+      if(/os error 1455|paging file is too small/i.test(all2))tips.push('"The paging file is too small" (os error 1455): Windows ran out of memory to commit, and the client crashed as a result. Check memory use and the page-file size on this machine; this isn’t a client bug as such.');
+      add({sev:recent.length?'crit':'warn',id:'panic',kinds:[...new Set([...kinds.values()].map(e=>what(e.c).replace(/\\/g,'/').replace(/^[^:]*\.rs: (?=.)/,'')))],title:'A WARP process crashed '+(inc.length>1?inc.length+' times':'once')+(recent.length?'':' (not recently)'),when:[inc[0].t,inc[inc.length-1].t],
         body:[[...kinds.values()].map(e=>e.c.X.name+': '+what(e.c)+' (×'+e.n+', '+e.ts.map(t=>dhm(t)).slice(0,3).join(', ')+(e.ts.length>3?'…':'')+' UTC)').join('. ')+'.',tips.join(' ')||'A panic means the process hit a bug and stopped. The lines just before it show what it was doing.'],
         ev:inc.slice(0,3).map(c=>evl(c.X,c.i)),steps:['Send the version ('+(F.version||'?')+'), the panic message and this diag to Cloudflare support.','Check the restarts finding: the service normally comes back on its own within seconds.'],
         jump:{fam:inc[0].X.name,q:'panicked at|SIGSEGV|crashed',i:inc[0].i}});}
@@ -544,27 +553,39 @@ function detect(){
 
   // 9. pattern rules (cross-platform)
   const rules=[
-    {id:'dnscheck',sev:'warn',minWarn:10,re:/DNS connectivity check failed/i,title:'DNS connectivity check failed',why:'The client couldn’t resolve its own test name through the local resolver.',steps:['Linux with systemd-resolved: add ResolveUnicastSingleLabel=yes to /etc/systemd/resolved.conf, remove other DNS servers there, then sudo systemctl restart systemd-resolved.','Windows/macOS: look for another DNS filter or VPN (see the software finding).']},
+    {id:'dnscheck',sev:'warn',minWarn:10,recent:5,re:/DNS connectivity check failed/i,title:'DNS connectivity check failed',why:'The client couldn’t resolve its own test name through the local resolver.',steps:['Linux with systemd-resolved: add ResolveUnicastSingleLabel=yes to /etc/systemd/resolved.conf, remove other DNS servers there, then sudo systemctl restart systemd-resolved.','Windows/macOS: look for another DNS filter or VPN (see the software finding).']},
     {id:'port53',sev:'warn',re:/Unable to bind local UDP socket|AddrInUse|Address already in use|os error 10048/i,skip:/preferred UDP socket|preferred_addr|hickory_net|unable to bind port, attempt/i,title:'Another program is using the DNS port the client needs',why:'Something else is bound to port 53 on localhost, usually another DNS proxy, a VPN, or dnsmasq.',steps:['Linux/macOS: sudo lsof -nP -i :53. Windows: netstat -ano | findstr :53.','Check bound-dns-ports.txt in this diag.']},
     {id:'doh',sev:'warn',re:/DoH request failed|doh.*(BrokenPipe|ConnectError|tcp connect error)/i,title:'DNS-over-HTTPS requests to Cloudflare failed',why:'A firewall or TLS inspection is probably interfering with the client’s DoH traffic.',steps:['Exclude the client’s domains and IPs from TLS inspection and firewall rules (Cloudflare docs: "Firewall" for the One Client).']},
-    {id:'cert',sev:'crit',re:/invalid peer certificate|BadCertificate|UnknownIssuer|certificate verify failed|CERTIFICATE_VERIFY_FAILED|self[- ]signed certificate/i,skip:/captive_portal|cloudflarecp\.com|cloudflareportal\.com|Error Tracing|connectivity_check|Network trace failed/i,title:'TLS certificate errors talking to Cloudflare',why:'Something is intercepting TLS (a proxy or inspection device), so the client sees a certificate it doesn’t trust.',steps:['Browse to zero-trust-client.cloudflareclient.com/v0/client_config from the device and check who issued the certificate.','Exclude Cloudflare client endpoints from inspection.']},
+    {id:'cert',sev:'crit',re:/invalid peer certificate|BadCertificate|UnknownIssuer|certificate verify failed|CERTIFICATE_VERIFY_FAILED|self[- ]signed certificate/i,skip:/captive_portal|cloudflarecp\.com|cloudflareportal\.com|Error Tracing|connectivity_check|Network trace failed|Outside-tunnel latency probe|Connectivity verifier|\bdex\b/i,skipFam:/^dex/i,near:2000,nearRe:/Outside-tunnel latency probe|captive_portal|Network trace failed|Error Tracing|Connectivity verifier/i,minCrit:5,burst:true,fewNote:', so probably a network that intercepts TLS for a while (a hotel or guest Wi-Fi before sign-in, for example).',title:'TLS certificate errors talking to Cloudflare',why:'Something is intercepting TLS (a proxy or inspection device), so the client sees a certificate it doesn’t trust.',steps:['Browse to zero-trust-client.cloudflareclient.com/v0/client_config from the device and check who issued the certificate.','Exclude Cloudflare client endpoints from inspection.']},
     // skip: the connectivity self-test traces the tunnel endpoint from outside the tunnel, which the client's own
     // firewall refuses while connected (10013 on Windows). Those lines are judged by the connectivity.txt finding.
-    {id:'perm',sev:'warn',minWarn:3,re:/os error 13\b|PermissionDenied|Operation not permitted|\bEPERM\b/i,skip:/10013|10051|connectivity_check|Network trace failed|Error Tracing|Failed to delete diagnostic file|utilities::fs::limit/i,title:'The daemon was refused permission for a network operation',why:plat==='Windows'?'Windows denied an operation the service needed: usually endpoint security or policy blocking warp-svc.exe.':'On Linux this is usually AppArmor/SELinux, a container without CAP_NET_ADMIN, or /dev/net/tun access. On macOS it can be a system extension that isn’t approved.',steps:[plat==='Windows'?'Check endpoint security and Windows Event Viewer around the time shown for blocks on warp-svc.exe.':'Linux: check auditd/journal for denials. macOS: System Settings > General > Login Items & Extensions > Network Extensions.']},
-    {id:'fw10013',sev:'crit',re:/os error 10013|WSAEACCES|code: 10013\b/i,skip:/connectivity_check|Network trace failed|Error Tracing|hickory_net|unable to bind port, attempt/i,title:'Windows blocked the client’s sockets (os error 10013)',why:'A local firewall or endpoint security product is denying the client network access.',steps:['Check Windows Defender Firewall and third-party security software for rules that block warp-svc.exe.']},
+    {id:'perm',sev:'warn',minWarn:3,re:/os error 13\b|PermissionDenied|Operation not permitted|\bEPERM\b/i,skip:/10013|10051|connectivity_check|Network trace failed|Error Tracing|Failed to delete diagnostic file|utilities::fs::limit|\bdex\b|probe hop|traceroute|cf_ntp_client|synchroni[sz]e time/i,skipFam:/^dex/i,title:'The daemon was refused permission for a network operation',why:plat==='Windows'?'Windows denied an operation the service needed: usually endpoint security or policy blocking warp-svc.exe.':'On Linux this is usually AppArmor/SELinux, a container without CAP_NET_ADMIN, or /dev/net/tun access. On macOS it can be a system extension that isn’t approved.',steps:[plat==='Windows'?'Check endpoint security and Windows Event Viewer around the time shown for blocks on warp-svc.exe.':'Linux: check auditd/journal for denials. macOS: System Settings > General > Login Items & Extensions > Network Extensions.']},
+    {id:'dexperm',sev:'info',re:/(probe hop|traceroute).*(Operation not permitted|os error 1\b|PermissionDenied)/i,title:'DEX traceroute tests can’t run on this device',why:'The client isn’t allowed to send the raw packets a traceroute needs, so DEX traceroute tests fail. This doesn’t affect the tunnel.',steps:['Linux: check that warp-svc keeps CAP_NET_RAW (systemd unit hardening or AppArmor can remove it).']},
+    {id:'fw10013',sev:'crit',re:/os error 10013|WSAEACCES|code: 10013\b/i,skip:/connectivity_check|Network trace failed|Error Tracing|hickory_net|unable to bind port, attempt|captive_portal|\bdex\b/i,skipFam:/^(dex|captive)/i,minCrit:5,recentCrit:true,fewNote:', so a one-off rather than a standing block.',title:'Windows blocked the client’s sockets (os error 10013)',why:'A local firewall or endpoint security product is denying the client network access.',steps:['Check Windows Defender Firewall and third-party security software for rules that block warp-svc.exe.']},
     {id:'revoked',sev:'crit',re:/missing device id|code:\s*2019|device (has been )?revoked|registration (was )?(revoked|deleted|not found)/i,title:'The device registration looks revoked or missing',why:'The Cloudflare edge doesn’t recognise this device ID any more.',steps:['Check the device in Zero Trust > My Team > Devices. Un-revoke it, or re-enrol (warp-cli registration delete, then register again).']},
-    {id:'auth',sev:'warn',re:/Authentication Expired|Registration error|401 Unauthorized|invalid (jwt|token)|token (has )?expired/i,skip:/Ignore registration error|RegistrationExists|update DNS records|HResultError/i,title:'Registration or authentication errors',why:'Usually the system clock is off by more than 20 seconds, or the sign-in in the browser wasn’t finished within a minute.',steps:['Check the device clock against date.txt and an NTP source.','Re-run the sign-in.']},
+    {id:'auth',sev:'warn',re:/Authentication Expired|Registration error|401 Unauthorized|invalid (jwt|token)|token (has )?expired/i,skip:/Ignore registration error|RegistrationExists|update DNS records|HResultError|Failed to load Registration|mismatched registration ID/i,title:'Registration or authentication errors',why:'Usually the system clock is off by more than 20 seconds, or the sign-in in the browser wasn’t finished within a minute.',steps:['Check the device clock against date.txt and an NTP source.','Re-run the sign-in.']},
     {id:'fd',sev:'crit',re:/Too many open files|os error 24\b|EMFILE/i,title:'The daemon ran out of file descriptors',why:'The process hit its open-files limit, so new connections and DNS queries fail.',steps:['Check processes.txt for a leak; restart warp-svc; raise LimitNOFILE if a local proxy holds many connections.']},
     {id:'ext',sev:'warn',re:/system extension.*(not approved|waiting for user|disabled)|activated waiting for user|NEVPNStatus(Invalid|Disconnected)|network extension.*(denied|failed)/i,title:'macOS network extension isn’t approved or running',why:'Without its approved system extension the client can’t create the tunnel on macOS.',steps:['System Settings > General > Login Items & Extensions: allow Cloudflare WARP. Under MDM, push the system extension and VPN payloads.']},
   ];
   // macOS launchd and install logs cover every process on the machine: only lines about the client count.
   const sysFam=/^(xpc-launchd|macos_install|install|syslog|system|kern|journal)/i,ours=/cloudflare|warp/i;
   const scan=all;
-  for(const r of rules){let hits=[],first=null;for(const X of scan){const sys=sysFam.test(X.name);const ix=grep(X,r.re,5000).filter(i=>(!r.skip||!r.skip.test(X.loc[i]+' '+X.msg[i]))&&(!sys||ours.test(X.msg[i])));if(ix.length){hits.push([X,ix]);if(!first)first=[X,ix[0]]}}
+  for(const r of rules){let hits=[],first=null;for(const X of scan){if(r.skipFam&&r.skipFam.test(X.name))continue;const sys=sysFam.test(X.name);const g0=grep(X,r.re,5000),isSk=i=>r.skip&&r.skip.test(X.loc[i]+' '+X.msg[i]);
+      // near: a hit within this many ms of a skipped line is the same event logged twice (e.g. the TLS verifier line under an outside-tunnel probe)
+      const skT=r.near?grep(X,r.nearRe||r.skip,5000).map(i=>X.t[i]):[];const ix=g0.filter(i=>!isSk(i)&&(!sys||ours.test(X.msg[i]))&&!(skT.length&&skT.some(t=>Math.abs(t-X.t[i])<r.near)));if(ix.length){hits.push([X,ix]);if(!first)first=[X,ix[0]]}}
     for(const n of['connectivity.txt','dns-check.txt','system-extension-diagnostics.txt','network-extension-config.txt','ne-oslog.txt','warp-diag-log.txt']){if(r.skip&&n==='connectivity.txt')continue;// judged by the connectivity.txt finding
-      const t=txt(n);if(t&&t.split('\n').some(l=>r.re.test(l)&&!(r.skip&&r.skip.test(l))&&(!/^ne-oslog/.test(n)||ours.test(l))))hits.push([null,[],n])}
+      let t=txt(n);if(t&&n==='system-extension-diagnostics.txt')t=t.split(/(?=^\s*Identifier:)/m).filter(b=>/cloudflare/i.test(b)).join('\n');// other vendors' extensions don't count
+      if(t&&t.split('\n').some(l=>r.re.test(l)&&!(r.skip&&r.skip.test(l))&&(!/^ne-oslog/.test(n)||ours.test(l))))hits.push([null,[],n])}
     if(!hits.length)continue;const n=hits.reduce((a,h)=>a+h[1].length,0);
-    add({sev:r.minWarn&&n<r.minWarn&&r.sev==='warn'?'info':r.sev,id:r.id,title:r.title,when:first?[first[0].t[first[1]],first[0].t[first[1]]]:null,body:[r.why+' Seen '+(n?nf(n)+' times in '+hits.filter(h=>h[0]).map(h=>h[0].name).join(', '):'')+(hits.some(h=>h[2])?(n?' and in ':'In ')+hits.filter(h=>h[2]).map(h=>h[2]).join(', '):'')+'.'],
+    let sev=r.sev,note='';const ts=hits.flatMap(h=>h[0]?h[1].map(i=>h[0].t[i]):[]).filter(isFinite);const tLast=ts.length?Math.max(...ts):NaN;
+    if(r.minWarn&&n<r.minWarn&&sev==='warn')sev='info';
+    if(r.minCrit&&n<r.minCrit&&sev==='crit'){sev='warn';note=' Only '+n+' time'+(n>1?'s':'')+(r.fewNote||'.')}
+    // burst: a short spell far from the diag is a passing network, not a standing fault
+    if(r.burst&&sev==='crit'&&ts.length){const t0=Math.min(...ts);if(tLast-t0<6e5&&!(dm&&tLast>=dm.t1-72e5)){sev='warn';note=' All within '+dur(Math.max(1000,tLast-t0))+' on '+iso(t0).slice(0,16).replace('T',' ')+' UTC and not near the diag, so probably a network that intercepted TLS for a while (a hotel or guest Wi-Fi before sign-in, for example).'}}
+    // recentCrit: only critical if it was still happening in the 2 hours before the diag, or the client wasn't connected
+    if(r.recentCrit&&sev==='crit'&&dm&&F.connected&&isFinite(tLast)&&tLast<dm.t1-72e5){sev='warn';note=' The last one was at '+iso(tLast).slice(0,16).replace('T',' ')+' UTC, well before the diag, and the client was connected when the diag ran, so this was an earlier problem.'}
+    if(r.recent&&sev==='warn'&&dm&&F.connected){const rc=hits.reduce((a,h)=>a+(h[0]?h[1].filter(i=>h[0].t[i]>=dm.t1-72e5).length:0),0);if(rc<r.recent){sev='info';note=' None clustered in the 2 hours before the diag, and the client was connected, so these were brief failures during network changes (sleep and wake, Wi-Fi changes, captive portals).'}}
+    add({sev,id:r.id,title:r.title,when:first?[first[0].t[first[1]],first[0].t[first[1]]]:null,body:[r.why+' Seen '+(n?nf(n)+' times in '+hits.filter(h=>h[0]).map(h=>h[0].name).join(', '):'')+(hits.some(h=>h[2])?(n?' and in ':'In ')+hits.filter(h=>h[2]).map(h=>h[2]).join(', '):'')+'.'+note],
       ev:first?[evl(first[0],first[1])]:[],steps:r.steps,jump:first?{fam:first[0].name,q:'/'+r.re.source+'/',i:first[1]}:null});
   }
 
@@ -624,7 +645,7 @@ function headline(){
   const f=D.findings;const c=f.filter(x=>x.sev==='crit');const has=id=>f.some(x=>x.id===id&&x.sev!=='info');
   if(!D.fams.some(X=>X.kind==='daemon'&&X.msg.length)&&!D.facts.version)return['No WARP daemon logs found in this file','A warp-diag zip normally holds daemon.log, version.txt and warp-status.txt. Check that this is the zip warp-diag produced (warp-debugging-info-*.zip), or a remote capture downloaded from the dashboard.'];
   if(has('stale-gui')&&has('ipc-storm'))return['An upgraded client left the old app running, and it flooded the daemon with requests','The tunnel itself stayed up. The app (GUI) was an older build whose file had been replaced on disk. It hammered the daemon over IPC, got rejected, and kept redrawing and reopening its window. That matches "Unable to Connect / IPC error" flashing and the window taking focus. Restarting the app fixes it.'];
-  const pri=['stale-gui','ipc-storm','fw10013','cert','revoked','fd','panic','tunloop','badver','conn','status'];const rank=x=>{const p=pri.indexOf(x.id);return p<0?pri.length:p};
+  const pri=['stale-gui','ipc-storm','fw10013','cert','revoked','fd','panic','tunloop','badver','conn','conn-in','status'];const rank=x=>{const p=pri.indexOf(x.id);return p<0?pri.length:p};
   const cc=c.slice().sort((a,b)=>rank(a)-rank(b));const down=c.find(x=>x.id==='status');
   if(down&&cc[0]!==down)return[cc[0].title,'The client was disconnected when the diag was taken ('+D.facts.status+'), and this is the most likely reason. '+(cc.length>2?(cc.length-2)+' more critical finding'+(cc.length>3?'s':'')+' below.':'Evidence and next steps are below.')];
   if(cc.length)return[cc[0].title,cc.length>1?'Plus '+(cc.length-1)+' more critical finding'+(cc.length>2?'s':'')+' below. Evidence and next steps are under each finding.':'Evidence and next steps are below.'];
@@ -638,7 +659,7 @@ function renderDiagnose(){
   const figs=[[F.version||'—','Client version'],[F.platform||'—','Platform'],[F.connected?'Connected':(F.status?'Not connected':'—'),'Status at collection',!!F.status&&!F.connected],[storm?nf(storm.peak)+'/s':'normal','Peak IPC requests',!!storm],[dm?dur(dm.t1-dm.t0):'—','Daemon log coverage'],[nf(nE)+' / '+nf(nW),'Errors / warnings']];
   const sc={crit:'Critical',warn:'Warning',info:'Info',ok:'OK'};
   el.innerHTML='<div class="band">'+(D.sample?'<div class="banner">Showing a <b>synthetic sample diag</b>, modelled on a real incident with made-up values. Drop your own warp-diag zip anywhere to analyse it. Everything runs in this browser tab; nothing is uploaded or stored.</div>':'')+
-   '<div class="top"><div><h1>'+esc(h)+'</h1><p class="lede">'+esc(l)+'</p><div class="acts" style="margin-top:14px"><button id="copyrep">Copy findings as Markdown</button>'+(!D.sample?'':'')+'</div></div><div class="figs">'+figs.map(x=>'<div class="fg'+(x[2]?' crit':'')+'"><span>'+esc(x[1])+'</span><b>'+esc(x[0])+'</b></div>').join('')+'</div></div>'+
+   '<div class="top"><div><h1>'+esc(h)+'</h1><p class="lede">'+esc(l)+'</p><div class="acts" style="margin-top:14px"><button id="copymail">Email Cloudflare Support</button><button id="copyrep">Copy findings as Markdown</button></div></div><div class="figs">'+figs.map(x=>'<div class="fg'+(x[2]?' crit':'')+'"><span>'+esc(x[1])+'</span><b>'+esc(x[0])+'</b></div>').join('')+'</div></div>'+
    '<div class="chips" id="chips"><span class="note">Lines per minute (UTC):</span>'+D.fams.filter(X=>X.min.size>1).slice(0,8).map(X=>'<button data-c="'+esc(X.name)+'" class="'+(X.name===st.chart?'on':'')+'">'+esc(X.name)+'</button>').join('')+'</div>'+
    '<div class="fig" id="fig"><svg id="chart" role="img" aria-label="Log lines per minute"></svg></div><p class="note">Red shading marks the windows the findings point at. Click the chart to open the logs at that minute.</p>'+
    '<div class="board">'+D.findings.map((f,k)=>'<div class="fd '+f.sev+'"><div class="sev">'+sc[f.sev]+(f.when&&isFinite(f.when[0])?'<small>'+esc(hms(f.when[0]))+(f.when[1]&&f.when[1]-f.when[0]>1000?'–'+esc(hms(f.when[1])):'')+' UTC</small>':'')+'</div><div><h3>'+esc(f.title)+'</h3>'+f.body.filter(Boolean).map(p=>'<p>'+esc(p)+'</p>').join('')+
@@ -751,6 +772,105 @@ function markdown(){
 }
 async function copy(t){try{await navigator.clipboard.writeText(t);return true}catch{$('#dlgt').value=t;$('#dlg').showModal();$('#dlgt').select();return false}}
 
+/* ---------- email for Cloudflare Support ---------- */
+// Fleet-level label, plain explanation and the question to put to Cloudflare, per finding type.
+const FT={
+  'tunloop':['The tunnel adapter is stopped shortly after connecting, over and over (TunDriverStopped loop)','The client connects, then usually within a minute the tunnel driver is stopped (TunDriverStopped; on Windows the log shows "Shutting down the wintun tunnel") and the client reconnects, over and over. Users see the connection drop and come back.','Is this TunDriverStopped reconnect loop a known issue in this client version? What triggers it, and is there a fixed build or a workaround?'],
+  'panic':['The client service crashed (panic)','The daemon log contains a panic, after which the service restarted and the tunnel dropped.','Can you identify the panic below and confirm whether a later build fixes it?'],
+  'stale-gui':['The app kept running from an old, replaced build after an upgrade','After the package was upgraded, the old app process kept running and talking to the new daemon.','Should the upgrade restart the app (GUI)? Is a fix planned so the old app does not keep running?'],
+  'ipc-storm':['The app flooded the daemon with IPC requests','The app sent requests to the daemon fast enough to hit the in-flight quota, and requests were rejected.','Is this request rate expected? Why does the app retry this fast, and can it back off?'],
+  'fw10013':['The tunnel was blocked by local socket permissions (Windows error 10013)','Connections to the tunnel endpoint failed with WSAEACCES (10013), which usually means another filter driver or firewall blocked them.','Which product or WFP filter typically causes 10013 for the tunnel, and what should be excluded?'],
+  'cert':['TLS certificate errors talking to Cloudflare','The client could not validate certificates on Cloudflare endpoints, which usually means TLS inspection on the network.','Which Cloudflare hostnames must be excluded from TLS inspection for the client to work?'],
+  'revoked':['The device registration was revoked or is invalid','The client reported its registration as revoked, missing or invalid.','Why was the registration invalidated, and what is the supported way to recover without user action?'],
+  'fd':['The client ran out of file descriptors or sockets','"Too many open files" or socket exhaustion errors in the daemon.','Is there a known descriptor leak in this version?'],
+  'conn-in':['Every HTTPS check through the tunnel timed out while the client reported Connected','warp-diag’s inside-tunnel traces to connectivity.cloudflareclient.com timed out on every address, although DNS through the tunnel worked and the client reported a healthy connection.','Why would HTTPS through the tunnel time out while the client reports a healthy connection? Is this an MTU or path issue you can see from the edge, and what do you recommend?'],
+  'conn':['Connectivity checks to Cloudflare failed','warp-diag’s own connectivity checks (connectivity.txt) failed.','Can you confirm from the attached checks what is failing and why?'],
+  'status':['The client was not connected when the diag was taken','warp-status.txt shows the client disconnected or in an error state.','What does the disconnect reason mean, and what clears it?'],
+  'he':['Repeated failures reaching the Cloudflare edge','Many failed connectivity checks (Happy Eyeballs) or failure snapshots clustered just before the diag.','Do your edge logs show why these connections failed?'],
+  'flap':['The tunnel reconnected many times in an hour','The tunnel kept reconnecting in a short window.','What is causing the reconnects, and is there a setting to make the tunnel more stable?'],
+  'port53':['Another program was using port 53','The client could not bind its local DNS listener on port 53.','Which processes conflict here, and is there a supported way to run alongside them?'],
+  'dnscheck':['DNS connectivity checks failed','The client’s DNS checks failed repeatedly.','What do these DNS check failures indicate?'],
+  'dnsto':['A high share of DNS queries timed out','warp-dns-stats.txt shows a high timeout rate.','Do you see these DNS timeouts on the Gateway side?'],
+  'routes':['The default route kept changing','The default route was added and removed many times in an hour.','Is this route churn expected from the client, or is something else fighting it for the default route?'],
+  'restarts':['The client service restarted unexpectedly','The daemon started several times without a clean stop.','Can you see why the service restarted?'],
+  'watchdog':['The daemon’s main loop stalled','The daemon’s watchdog reported the main loop as unresponsive.','Is this stall a known issue in this version?'],
+  'quality':['Poor tunnel quality (packet loss or latency)','Network health stats show packet loss or high latency on the tunnel.','Do you see loss or latency at the edge for this device?'],
+  'gui-ver':['The app and the daemon were on different versions','The app reported a different version than the daemon, usually after an upgrade.','Should the installer restart the app after upgrades?'],
+  'gui-ipc':['The app kept failing to talk to the daemon','The app logged repeated daemon-connection errors.','What causes the app to lose its connection to the daemon here?'],
+  'churn':['Daemon logs were overwritten quickly','The daemon logs cover only a short time, so earlier events were lost.','Is this logging volume expected?'],
+  'install':['An install or upgrade failed','An installer log contains a failure.','What does this installer error mean?'],
+  'sw':['Other VPN or security software is present alongside connection problems','Another VPN or traffic inspector was found on a device that also has connection problems.','Is this product known to conflict with the client, and what exclusions are needed?'],
+  'perm':['The daemon was refused permission','The daemon logged permission-denied errors.','What permission is missing?'],
+  'auth':['Registration or authentication errors','The daemon logged registration or authentication errors.','What do these errors mean?'],
+  'doh':['DNS-over-HTTPS requests to Cloudflare failed','DoH requests from the client failed.','Why did these DoH requests fail?'],
+  'ext':['The macOS network extension is not approved or not running','The client’s system extension is not active.','What is the supported way to approve the extension through MDM?'],
+  'cp':['A captive portal was detected','The client detected a captive portal.',''],
+  'fb':['No DNS fallback servers were found','warp-dns-fallbacks.txt is empty.',''],
+  'resolv':['resolv.conf has invalid characters','The search line in resolv.conf cannot be parsed.',''],
+  'badver':['A withdrawn client version is installed','This version was pulled from release.','']
+};
+const ftKey=id=>FT[id]?id:/^gui-/.test(id)?'gui-ipc':/^churn-/.test(id)?'churn':id;
+function privTokens(A){
+  const s=new Set(),F=A.facts;if(F.host&&F.host.length>2)s.add(F.host);
+  for(const f of A.files){const m=/(?:^|\/)(?:gui-log|ipc|msi-installer|desktop-svc|warp-taskbar|gui)-([^\/]+?)\.(?:log|txt)$/i.exec(f.name);if(m&&m[1].length>2&&!/^\d+$/.test(m[1]))s.add(m[1])}
+  return[...s].sort((a,b)=>b.length-a.length);
+}
+function redactor(toks){
+  const q=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');const re=toks.length?new RegExp(toks.map(q).join('|'),'gi'):null;
+  return t=>{t=String(t??'').replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g,'<email>').replace(/((?:[A-Za-z]:)?[\\\/]+(?:Users|home)[\\\/]+)([^\\\/\s"':]+)/gi,'$1<user>');return re?t.replace(re,'<redacted>'):t};
+}
+const wrapP=(s,ind,ind2)=>{const out=[];let line='';for(const w of String(s).split(/\s+/)){if(line&&(line+' '+w).length>96){out.push((out.length?ind2??ind:ind)+line);line=w}else line=line?line+' '+w:w}if(line)out.push((out.length?ind2??ind:ind)+line);return out};
+function supportEmail(priv){
+  const r=priv?redactor(privTokens(D)):x=>String(x??'');const F=D.facts;const[h,l]=headline();
+  const dm=D.fams.find(x=>x.kind==='daemon'&&x.msg.length);const sv={crit:'Critical',warn:'Warning'};
+  const fs=D.findings.filter(f=>f.sev==='crit'||f.sev==='warn');
+  const L=['Subject: Cloudflare One Client '+(F.version||'')+' on '+(F.platform||'?')+': '+r(h),'','Hello Cloudflare Support,',''];
+  L.push(...wrapP('We are seeing a problem with the Cloudflare One Client (WARP) on one of our devices. The warp-diag from the device is attached, and our own analysis of it is below. Times are UTC.',''),'');
+  L.push('SUMMARY',...wrapP(r(h),'  '),...wrapP(r(l),'  '),'');
+  const env=[['Client version',F.version],['Platform',F.os&&F.os.toLowerCase().includes((F.platform||'').toLowerCase())?F.os:F.platform+(F.os?' ('+F.os+')':'')],['Status at collection',F.status],['Diag collected',F.date],['Mode',F.mode],['Tunnel protocol',F.proto],['Organisation',F.org],['Device ID',F.device],['Host name',priv?'':F.host],['Daemon logs cover',dm&&isFinite(dm.t0)?iso(dm.t0).slice(0,16).replace('T',' ')+' to '+iso(dm.t1).slice(0,16).replace('T',' ')+' UTC ('+dur(dm.t1-dm.t0)+')':'']].filter(x=>x[1]);
+  L.push('ENVIRONMENT',...env.map(x=>'  '+(x[0]+':').padEnd(22)+r(x[1])),'');
+  L.push('FINDINGS'+(fs.length?' ('+fs.length+')':''));
+  if(!fs.length)L.push(...wrapP('Our automated checks found no critical or warning-level faults in this diag. The problem the user reported is described below.','  '));
+  fs.forEach((f,i)=>{L.push('',(i+1)+'. ['+sv[f.sev]+'] '+r(f.title)+(f.when&&isFinite(f.when[0])?' ('+hms(f.when[0])+(f.when[1]&&f.when[1]-f.when[0]>1000?' to '+hms(f.when[1]):'')+' UTC)':''));
+    for(const p of f.body.filter(Boolean).slice(0,2))L.push(...wrapP(r(p),'   '));
+    if(f.ev&&f.ev.length){L.push('   Log lines:');for(const e of f.ev.slice(0,5))L.push('     '+r(e.text).slice(0,240))}});
+  const qs=[...new Set(fs.map(f=>(FT[ftKey(f.id)]||[])[2]).filter(Boolean))];
+  L.push('','QUESTIONS');if(qs.length)qs.forEach((q,i)=>L.push(...wrapP((i+1)+'. '+q,'  ','     ')));else L.push('  1. Can you help us find the cause of the problem described below?');
+  L.push('','WHAT THE USER SAW','  <describe what the user saw and when, with the time zone>','','WHAT WE HAVE TRIED','  <for example: reconnect, restart the client, reboot, other network>','','Thanks,','<your name>','',...wrapP('(Findings produced by the WARP diag explorer, which analyses warp-diag zips locally in the browser.)',''));
+  return L.join('\n');
+}
+function fleetGroups(){
+  const ok=B.rows.filter(r=>!r.err),by=new Map();
+  for(const r of ok){const seen=new Set();for(const x of r.crit.concat(r.warn)){const k=ftKey(x.id);if(seen.has(k))continue;seen.add(k);let g=by.get(k);if(!g){g={k,rows:[],crit:0,ev:[],titles:new Map(),kinds:new Map()};by.set(k,g)}g.rows.push(r);for(const q of new Set(x.kinds||[]))g.kinds.set(q,(g.kinds.get(q)||0)+1);if(r.crit.includes(x))g.crit++;g.titles.set(x.title,(g.titles.get(x.title)||0)+1);if(g.ev.length<4&&x.ev&&x.ev[0])g.ev.push({r,text:x.ev[0]})}}
+  const cnt=(a,f)=>{const m=new Map();for(const x of a){const v=f(x)||'unknown';m.set(v,(m.get(v)||0)+1)}return[...m].sort((a,b)=>b[1]-a[1])};
+  const plat=cnt(ok,r=>r.platform),ver=new Map(cnt(ok,r=>r.version));
+  return{ok,plat,ver,groups:[...by.values()].map(g=>({...g,label:(FT[g.k]||[])[0]||[...g.titles].sort((a,b)=>b[1]-a[1])[0][0],plats:cnt(g.rows,r=>r.platform),vers:cnt(g.rows,r=>r.version).map(([v,n])=>[v,n,ver.get(v)||n])})).sort((a,b)=>(b.crit>0)-(a.crit>0)||b.rows.length-a.rows.length)};
+}
+function fleetEmail(priv){
+  const G=fleetGroups(),ok=G.ok;const pc=(n,d)=>d?Math.round(100*n/d)+'%':'';const pt=new Map(G.plat);
+  const minor=g=>!g.crit&&g.rows.length<Math.max(3,Math.ceil(ok.length*.01));const top=G.groups.filter(g=>!minor(g)),rest=G.groups.filter(minor);
+  const L=['Subject: Cloudflare One Client: '+top.length+' recurring issue'+(top.length===1?'':'s')+' across '+ok.length+' devices (warp-diag analysis)','','Hello Cloudflare Support,',''];
+  L.push(...wrapP('We collected warp-diags from '+ok.length+' of our devices ('+G.plat.map(([p,n])=>n+' '+p).join(', ')+') and analysed them. The issues below recur across the fleet. We can attach the individual warp-diag zips for any device listed; device IDs are included so you can find them. Times are UTC.',''),'');
+  L.push('CLIENT VERSIONS IN THE SAMPLE',...[...G.ver].slice(0,8).map(([v,n])=>'  '+(v+':').padEnd(22)+n+' device'+(n>1?'s':'')),'');
+  if(!top.length)L.push('No recurring critical or warning-level issues were found.');
+  top.forEach((g,i)=>{const d=FT[g.k]||[];
+    L.push((i+1)+'. '+g.label,'   Affected: '+g.rows.length+' device'+(g.rows.length>1?'s':'')+' ('+g.plats.map(([p,n])=>n+' of '+(pt.get(p)||n)+' '+p+', '+pc(n,pt.get(p))).join('; ')+')'+(g.crit?', critical on '+g.crit:''));
+    L.push('   By version: '+g.vers.slice(0,5).map(([v,n,t])=>v+' '+n+' of '+t).join(', '));
+    if(d[1])L.push(...wrapP(d[1],'   '));
+    if(g.kinds.size){L.push('   Crash reasons (devices):');for(const[q,n]of[...g.kinds].sort((a,b)=>b[1]-a[1]).slice(0,6))L.push(...wrapP(n+'  '+q.slice(0,200),'     ','        '))}
+    const ids=g.rows.map(r=>r.device||(priv?'':r.host)).filter(Boolean).slice(0,6);if(ids.length)L.push('   Example device IDs: '+ids.join(', ')+(g.rows.length>ids.length?' and '+(g.rows.length-ids.length)+' more':''));
+    if(g.ev.length&&!g.kinds.size){L.push('   Example log lines:');for(const e of g.ev.slice(0,3)){const red=priv?redactor(e.r.tok||[]):x=>x;L.push('     '+red(e.text).slice(0,240))}}
+    if(d[2])L.push(...wrapP('Question: '+d[2],'   '));L.push('')});
+  if(rest.length)L.push(...wrapP('Also seen on a few devices each (not detailed here): '+rest.map(g=>g.label+' ('+g.rows.length+')').join('; ')+'.',''),'');
+  L.push('Thanks,','<your name>','',...wrapP('(Findings produced by the WARP diag explorer, which analyses warp-diag zips locally in the browser.)',''));
+  return L.join('\n');
+}
+let mailGen=null;
+function openMail(gen,note){mailGen=gen;$('#mailn').textContent=note;$('#mailt').value=gen($('#mailp').checked);$('#mail').showModal();$('#mailt').scrollTop=0}
+$('#mailp').addEventListener('change',()=>{if(mailGen)$('#mailt').value=mailGen($('#mailp').checked)});
+$('#mailc').onclick=()=>copy($('#mailt').value).then(ok=>{if(!ok)return;$('#mailc').textContent='Copied';setTimeout(()=>$('#mailc').textContent='Copy email',1500)});
+$('#mailx').onclick=()=>$('#mail').close();
+
 /* ---------- routing & events ---------- */
 function go(v){st.view=v;for(const s of document.querySelectorAll('.view'))s.classList.toggle('on',s.id==='v-'+v);for(const a of document.querySelectorAll('#nav a'))a.classList.toggle('on',a.dataset.v===v);if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);
   if(v==='logs'){if(!$('#lv'))renderLogsShell();else paint()}if(v==='diagnose')drawChart();if(v==='files'&&!$('#fpre'))renderFiles();if(v==='batch'&&!$('#bwrap'))renderBatch()}
@@ -759,8 +879,8 @@ function go(v){st.view=v;for(const s of document.querySelectorAll('.view'))s.cla
 const SEVR={crit:0,warn:1,ok:2,info:3};
 function summarise(file,A){
   const F=A.facts,dm=A.fams.find(x=>x.kind==='daemon'&&x.msg.length);
-  const pickF=s=>A.findings.filter(x=>x.sev===s).map(x=>({id:x.id,title:x.title}));
-  return{name:file.name,file,host:F.host||'',platform:F.platform||'',version:F.version||'',status:F.status||'',connected:!!F.connected,date:F.date||'',head:A.head[0],crit:pickF('crit'),warn:pickF('warn'),t0:dm?dm.t0:NaN,t1:dm?dm.t1:NaN,files:A.files.length};
+  const pickF=s=>A.findings.filter(x=>x.sev===s).map(x=>({id:x.id,title:x.title,kinds:x.kinds,ev:(x.ev||[]).slice(0,2).map(e=>e.text)}));
+  return{name:file.name,file,device:F.device||'',tok:privTokens(A),host:F.host||'',platform:F.platform||'',version:F.version||'',status:F.status||'',connected:!!F.connected,date:F.date||'',head:A.head[0],crit:pickF('crit'),warn:pickF('warn'),t0:dm?dm.t0:NaN,t1:dm?dm.t1:NaN,files:A.files.length};
 }
 async function runBatch(list){
   const zips=[...list].filter(f=>/\.zip$/i.test(f.name));
@@ -778,20 +898,27 @@ async function runBatch(list){
 }
 function batchSorted(){const s=r=>r.err?-1:r.crit.length?0:r.warn.length?1:2;return B.rows.slice().sort((a,b)=>s(a)-s(b)||b.crit.length-a.crit.length||b.warn.length-a.warn.length||a.name.localeCompare(b.name))}
 function renderBatch(){
-  $('#v-batch').innerHTML='<div class="band" id="bwrap"><h1>Analyse many diags at once</h1><p class="lede">Select several warp-diag zips, or a folder of them. Each zip is analysed in this tab and only a summary row is kept, so dozens of diags fit in memory. Click a row to open that diag in full. Nothing is uploaded.</p><div class="acts"><label class="openb" for="bpick">Choose zips</label><label class="btnl" for="bdir">Choose a folder</label><span id="bacts"></span></div><p id="bstat" class="hint"></p><div id="btab"></div></div>';
+  $('#v-batch').innerHTML='<div class="band" id="bwrap"><h1>Analyse many diags at once</h1><p class="lede">Select several warp-diag zips, or a folder of them. Each zip is analysed in this tab and only a summary row is kept, so dozens of diags fit in memory. Click a row to open that diag in full. Nothing is uploaded.</p><div class="acts"><label class="openb" for="bpick">Choose zips</label><label class="btnl" for="bdir">Choose a folder</label><span id="bacts"></span></div><p id="bstat" class="hint"></p><div id="bfleet"></div><div id="btab"></div></div>';
   paintBatch();
 }
 function paintBatch(){
   if(!$('#bwrap'))return;
   const R=batchSorted(),nc=R.filter(r=>r.crit.length).length,nw=R.filter(r=>!r.crit.length&&r.warn.length).length,ne=R.filter(r=>r.err).length;
-  $('#bacts').innerHTML=B.busy?'<button id="bstop" type="button">Stop</button>':R.length?'<button id="bcsv" type="button">Download CSV</button><button id="bcopy" type="button">Copy as Markdown</button><button id="bclear" type="button">Clear</button>':'';
+  $('#bacts').innerHTML=B.busy?'<button id="bstop" type="button">Stop</button>':R.length?'<button id="bmail" type="button">Email Cloudflare Support</button><button id="bcsv" type="button">Download CSV</button><button id="bcopy" type="button">Copy as Markdown</button><button id="bclear" type="button">Clear</button>':'';
   if(!B.busy)$('#bstat').textContent=R.length?R.length+' diag'+(R.length>1?'s':'')+': '+nc+' with critical findings, '+nw+' with warnings only'+(ne?', '+ne+' unreadable':'')+'.':'';
-  if(!R.length){$('#btab').innerHTML='';return}
+  if(!R.length){$('#btab').innerHTML='';$('#bfleet').innerHTML='';return}
+  if(!B.busy||R.length%10===0)paintFleet();
   const lst=(a,cls,max)=>a.slice(0,max).map(x=>'<div class="'+cls+'">'+esc(x.title)+'</div>').join('')+(a.length>max?'<div class="m">+'+(a.length-max)+' more</div>':'');
   $('#btab').innerHTML='<div class="bscroll"><table class="bt"><thead><tr><th>Result</th><th>Diag</th><th>Device</th><th>Client</th><th>Status</th><th>Headline and findings</th><th>Daemon logs (UTC)</th></tr></thead><tbody>'+R.map(r=>{const k=B.rows.indexOf(r);
     if(r.err)return'<tr data-b="'+k+'"><td class="sev crit">Unreadable</td><td>'+esc(r.name)+'</td><td colspan="5">'+esc(r.err)+'</td></tr>';
     const sv=r.crit.length?['crit','Critical']:r.warn.length?['warn','Warning']:['ok','OK'];
     return'<tr data-b="'+k+'"><td class="sev '+sv[0]+'">'+sv[1]+'<small>'+r.crit.length+' crit · '+r.warn.length+' warn</small></td><td class="bn">'+esc(r.name)+'</td><td>'+esc(r.host||'—')+'<small>'+esc(r.platform||'')+'</small></td><td>'+esc(r.version||'—')+'</td><td>'+(r.connected?'Connected':esc((r.status||'—').slice(0,40)))+'</td><td><b>'+esc(r.head)+'</b>'+lst(r.crit.filter(x=>x.title!==r.head),'c',4)+lst(r.warn,'w',3)+'</td><td class="mono">'+(isFinite(r.t0)?dhm(r.t0)+'<small>to '+dhm(r.t1)+'</small>':'—')+'</td></tr>'}).join('')+'</tbody></table></div>';
+}
+function paintFleet(){
+  const el=$('#bfleet');if(!el)return;const G=fleetGroups();if(G.ok.length<2||!G.groups.length){el.innerHTML='';return}
+  const pt=new Map(G.plat);const sevc=g=>g.crit?'crit':'warn';
+  el.innerHTML='<h2 style="margin:22px 0 4px">What is wrong across these '+G.ok.length+' devices</h2><p class="note">Each issue counted once per device. Percentages are of the devices on that platform. A version share like "17 of 50" means 17 of the 50 devices on that version are affected.</p><div class="board">'+G.groups.map(g=>{const d=FT[g.k]||[];
+    return'<div class="fd '+sevc(g)+'"><div class="sev">'+g.rows.length+'<small>device'+(g.rows.length>1?'s':'')+(g.crit?' · '+g.crit+' crit':'')+'</small></div><div><h3>'+esc(g.label)+'</h3><p>'+g.plats.map(([p,n])=>esc(n+' of '+(pt.get(p)||n)+' '+p+' ('+Math.round(100*n/(pt.get(p)||n))+'%)')).join(' · ')+'</p><p class="note">By version: '+g.vers.slice(0,4).map(([v,n,t])=>esc(v+' '+n+' of '+t)).join(', ')+'</p>'+(d[1]?'<p>'+esc(d[1])+'</p>':'')+(g.kinds.size?'<p class="note">Crash reasons: '+[...g.kinds].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([q,n])=>esc(n+' × '+q.slice(0,140))).join(' · ')+'</p>':'')+'</div></div>'}).join('')+'</div><h2 style="margin:26px 0 4px">Every diag</h2>';
 }
 function batchCsv(){
   const q=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -803,8 +930,9 @@ function batchMd(){
   return['| Result | Diag | Device | Client | Headline | Findings |','|---|---|---|---|---|---|'].concat(batchSorted().map(r=>r.err?'| Unreadable | '+c(r.name)+' | | | '+c(r.err)+' | |':'| '+(r.crit.length?'Critical':r.warn.length?'Warning':'OK')+' | '+c(r.name)+' | '+c(r.host)+' '+c(r.platform)+' | '+c(r.version)+' | '+c(r.head)+' | '+c(r.crit.concat(r.warn).map(x=>x.title).join('; '))+' |')).join('\n');
 }
 document.addEventListener('click',e=>{
-  const t=e.target.closest('#bstop,#bcsv,#bcopy,#bclear,tr[data-b]');if(!t)return;
+  const t=e.target.closest('#bstop,#bcsv,#bcopy,#bclear,#bmail,tr[data-b]');if(!t)return;
   if(t.id==='bstop'){B.stop=true;return}
+  if(t.id==='bmail'){openMail(fleetEmail,'Plain text summarising the issues that recur across these diags. Attach the zips for the example devices, or offer them.');return}
   if(t.id==='bclear'){B.rows=[];paintBatch();return}
   if(t.id==='bcopy'){copy(batchMd()).then(ok=>{if(!ok)return;t.textContent='Copied';setTimeout(()=>t.textContent='Copy as Markdown',1500)});return}
   if(t.id==='bcsv'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([batchCsv()],{type:'text/csv'}));a.download='warp-diag-batch-'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);return}
@@ -816,7 +944,8 @@ let firstLoad=true;
 function renderAll(){renderDiagnose();$('#v-logs').innerHTML='';$('#v-files').innerHTML='';renderFacts();const h=location.hash.slice(1);go(firstLoad&&VIEWS.includes(h)?h:'diagnose');firstLoad=false;$('#main').scrollTop=0}
 addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEWS.includes(v))go(v)});
 document.addEventListener('click',e=>{
-  const t=e.target.closest('[data-fam],[data-l],[data-k],[data-j],[data-c],[data-file],[data-f],#copyrep');if(!t||!D)return;
+  const t=e.target.closest('[data-fam],[data-l],[data-k],[data-j],[data-c],[data-file],[data-f],#copyrep,#copymail');if(!t||!D)return;
+  if(t.id==='copymail'){openMail(supportEmail,'Plain text, ready to paste into an email or a support case. Attach this warp-diag zip.');return}
   if(t.id==='copyrep'){copy(markdown()).then(ok=>{if(!ok)return;t.textContent='Copied';setTimeout(()=>t.textContent='Copy findings as Markdown',1500)});return}
   if(t.dataset.fam!==undefined){e.preventDefault();st.fam=t.dataset.fam;$('#v-logs').innerHTML='';go('logs');return}
   if(t.dataset.l!==undefined){st.lv[+t.dataset.l]=!st.lv[+t.dataset.l];lvButtons();filter();return}
@@ -857,7 +986,7 @@ function sample(){
     f('warp-settings.txt','Merged configuration:\n(network policy)\tMode: WarpWithDnsOverHttps\n(network policy)\tWARP tunnel protocol: MASQUE\n(derived)\tAlways On: true\n'),f('warp-account.txt','Device ID: 00000000-0000-0000-0000-000000000000\nManaged: true\nAccount: Team { organization: "example-org" }\n'),
     f('daemon.1.log',A.join('\n')),f('daemon.log',B.join('\n')),f('desktop-svc-sample.log',G.join('\n')),f('network-health-stats.log',N.join('\n')),f('warp-dns-fallbacks.txt','192.0.2.53:53\n')];
 }
-window.wde={openBlobs,loadFiles,runBatch,batchCsv,batchMd,B,get D(){return D}};
+window.wde={openBlobs,loadFiles,runBatch,batchCsv,batchMd,fleetGroups,fleetEmail,supportEmail,B,get D(){return D}};
 document.addEventListener('click',e=>{if(!e.target.closest('#loadsample'))return;loadFiles(sample(),'sample-diag.zip (synthetic)').then(()=>{D.sample=true;renderDiagnose();go('diagnose')})});
 renderAll();
 }

@@ -160,6 +160,18 @@ $d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.408
 for ($m = 1; $m -lt 60; $m += 5) { $d.Add((L $b.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
 $d.Add((L $b.AddMinutes(10) 'WARN' 'warp_edge::socket::udp' 'Failed to bind to preferred UDP socket err=Os { code: 48, kind: AddrInUse, message: "Address already in use" } preferred_addr=192.0.2.20:50564'))
 $d.Add((L $b.AddMinutes(12) 'WARN' 'captive_portal::detections::transport' 'HTTPS test request failed error=Tls(Custom { kind: InvalidData, error: InvalidCertificate(UnknownIssuer) }) host="cloudflarecp.com"'))
+# DEX traceroutes refused raw sockets, a benign registration-load warning at start-up (2026-12-11 sample)
+for ($k = 0; $k -lt 5; $k++) { $d.Add((L $b.AddMinutes(30 + $k) 'ERROR' 'dex' 'Failed to run eyeball-to-edge traceroute err=Failed to probe hop. Operation not permitted (os error 1) peer_string="192.0.2.6"')) }
+$d.Add((L $b.AddSeconds(1) 'WARN' 'actor_configuration::handler::init' 'Failed to load Registration error=Io(Os { code: 2, kind: NotFound, message: "No such file or directory" })'))
+$dex = (0..9 | ForEach-Object { L $b.AddMinutes(40 + $_) 'WARN' 'dex' 'Collect HTTP test failed err=TLS handshake failed: invalid peer certificate: UnknownIssuer' }) -join "`n"
+# another vendor's extension waiting for approval; Cloudflare's own is enabled
+$sext = @(
+  '2 extension(s)'
+  '    Identifier:         com.example.vpn.network-extension'
+  '    State:              activated waiting for user'
+  '    Identifier:         com.cloudflare.1dot1dot1dot1.macos.warp.daemon'
+  '    State:              activated enabled'
+) -join "`n"
 $xpc = @(
   (L $b.AddMinutes(20) 'INFO' 'xpc' '(system/com.example.helper [8123]) <Notice>: exited due to SIGSEGV | sent by exc handler[8123], ran for 1000ms')
   (L $b.AddMinutes(21) 'INFO' 'xpc' '(gui/501 [9001]) <Warning>: failed activation: name = com.example.agent, error = 1: Operation not permitted')
@@ -182,9 +194,44 @@ $mn = @{
   'xpc-launchd.log' = $xpc + "`n"
   'macos_install.log' = $inst + "`n"
   'gui-log-testuser.log' = (@($mg) * 6 -join "`n") + "`n"
+  'dex.log' = $dex + "`n"
+  'system-extension-diagnostics.txt' = $sext + "`n"
   'sysinfo.json' = '{"uptime": 86400, "distribution_id": "macos", "kernel_version": "24.2.0", "host_name": "mac-test2.local"}'
 }
 New-Zip (Join-Path $Out 'macnoise.zip') $mn
+
+# ---------------- Windows shared desk: healthy, with noise from the 2026-12-11 sample (made-up values) ----------------
+# A reboot (Windows logs presence/screen lines just before "Starting WarpService"), DNS checks failing during sleep
+# and wake a day earlier, outside-tunnel probes meeting a captive portal's certificate, and months-old app logs
+# from another user on the previous version. None of it is a fault.
+$b = [datetime]::SpecifyKind([datetime]'2026-12-09T08:00:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=5001 run_id=s1'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+for ($m = 1; $m -lt 600; $m += 7) { $d.Add((L $b.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+for ($k = 0; $k -lt 12; $k++) { $d.Add((L $b.AddMinutes(60 + 20 * $k) 'ERROR' 'connectivity_check' 'DNS connectivity check failed to resolve host="connectivity-check.warp-svc."')) }
+for ($k = 0; $k -lt 6; $k++) {
+  $t = $b.AddMinutes(300 + $k)
+  $d.Add((L $t 'ERROR' 'rustls_platform_verifier::verification::windows' 'failed to verify TLS certificate: invalid peer certificate: UnknownIssuer'))
+  $d.Add((L $t.AddMilliseconds(1) 'WARN' 'connectivity_check' 'Outside-tunnel latency probe TLS handshake failed endpoint=192.0.2.3:443 err=Custom { kind: InvalidData, error: InvalidCertificate(UnknownIssuer) }'))
+}
+$r = $b.AddMinutes(600).AddSeconds(95)   # machine restarted: 95 s of silence, no stop logged
+$d.Add((L $r 'INFO' 'warp_svc::windows' 'Starting warp service with arguments: ["CloudflareWARP"]'))
+$d.Add((L $r.AddMilliseconds(2) 'INFO' 'warp_svc::windows' 'Console display state changed state=On'))
+$d.Add((L $r.AddMilliseconds(3) 'INFO' 'warp_svc::windows' 'Global user presence changed status=Present'))
+$d.Add((L $r.AddMilliseconds(90) 'INFO' 'warp::warp_service' 'Starting WarpService pid=5002 run_id=s2'))
+$d.Add((L $r.AddMilliseconds(91) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+for ($m = 1; $m -lt 120; $m += 7) { $d.Add((L $r.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+$ws = @{
+  'platform.txt' = "windows`r`n"
+  'version.txt' = "Version: 2026.9.4083.0`r`n"
+  'warp-status.txt' = "Ok(Connected { network_health: NetworkHealthy })`r`n"
+  'date.txt' = "Wed, 09 Dec 2026 20:00:00 +0000`r`n"
+  'daemon.log' = ($d -join "`r`n") + "`r`n"
+  'gui-log-olduser.log' = "[2026-07-24T11:07:51.000Z][INFO][3100] VersionInfo: version=2026.6.880.0`r`n[2026-07-24T11:07:52.000Z][INFO][3100] Window visibility changed`r`n"
+  'gui-log-testuser.log' = "[2026-12-09T18:00:00.000Z][INFO][3200] VersionInfo: version=2026.9.4083.0`r`n"
+}
+New-Zip (Join-Path $Out 'winshared.zip') $ws
 
 # ---------------- Windows: daemon crash from a Windows Filtering Platform commit failure (made-up values) ----------------
 $b = [datetime]::SpecifyKind([datetime]'2026-12-10T07:00:00', 'Utc')
