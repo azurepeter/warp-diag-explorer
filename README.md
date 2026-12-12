@@ -20,9 +20,10 @@ The **Batch** tab analyses a whole folder of diag zips: one row per diag with it
 To collect diags remotely, use `tools/Invoke-WarpDiagCapture.ps1`. It uses the Cloudflare DEX remote captures API to:
 
 1. find each device by name or user email, and skip any that aren't eligible (client 2024.12.492.0 or later, Windows/macOS/Linux, Traffic and DNS or Traffic only mode, connected in the last hour)
-2. check the account's capture quota
-3. start `warp-diag` captures, 10 devices per request (the API's limit)
-4. poll until each finishes, then download every zip into a dated folder (default `~\warp-diags\`), plus a `manifest.csv`
+2. with `-SkipCaptured`, leave out devices that already have a successful capture, so reruns don't spend quota on them
+3. check the account's capture quota
+4. start `warp-diag` captures, 10 devices per request (the API's limit)
+5. poll until each finishes, then download every zip into a dated folder (default `~\warp-diags\`), plus a `manifest.csv`
 
 ```powershell
 # List devices connected in the last hour that can take a capture (starts nothing)
@@ -31,6 +32,10 @@ To collect diags remotely, use `tools/Invoke-WarpDiagCapture.ps1`. It uses the C
 # Pick 10 random Windows ones into devices.txt, review it, then capture
 ./tools/Invoke-WarpDiagCapture.ps1 -AccountId <account-id> -ListEligible -Platform windows -Headers $headers |
     Get-Random -Count 10 | Select-Object -ExpandProperty deviceName | Set-Content .\devices.txt
+
+# Or every eligible device that has no successful capture in the last 30 days (-CapturedSince to change)
+./tools/Invoke-WarpDiagCapture.ps1 -AccountId <account-id> -ListEligible -SkipCaptured -Headers $headers |
+    Select-Object -ExpandProperty deviceName | Set-Content .\devices.txt
 
 # Preview what it would do
 ./tools/Invoke-WarpDiagCapture.ps1 -AccountId <account-id> -DeviceListPath .\devices.txt -WhatIf

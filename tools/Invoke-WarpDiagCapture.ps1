@@ -46,6 +46,14 @@
 .PARAMETER Platform
   With -ListEligible: only devices whose platform contains this text, e.g. windows, mac, linux.
 
+.PARAMETER SkipCaptured
+  Leave out devices that already have a successful warp-diag capture since -CapturedSince, whoever
+  started it (this script or the dashboard). Works with -ListEligible and when capturing, so a rerun
+  doesn't spend quota on devices you already have. Matched by device ID from the capture history.
+
+.PARAMETER CapturedSince
+  With -SkipCaptured: how far back to look for earlier captures. Default: 30 days.
+
 .PARAMETER DownloadOnly
   Start nothing; download successful warp-diag captures created since -Since (for example ones started
   from the dashboard). Filtered by -Device / -DeviceListPath when given.
@@ -55,6 +63,11 @@
   ./Invoke-WarpDiagCapture.ps1 -AccountId $production -ListEligible -Platform windows -Headers $headers |
       Get-Random -Count 10 | Select-Object -ExpandProperty deviceName | Set-Content .\devices.txt
   ./Invoke-WarpDiagCapture.ps1 -AccountId $production -DeviceListPath .\devices.txt -Headers $headers
+
+.EXAMPLE
+  # Every eligible device that hasn't been captured in the last 30 days
+  ./Invoke-WarpDiagCapture.ps1 -AccountId $production -ListEligible -SkipCaptured -Headers $headers |
+      Select-Object -ExpandProperty deviceName | Set-Content .\devices.txt
 
 .EXAMPLE
   $ids ='alice@example.com','LAPTOP-1234'
@@ -82,7 +95,9 @@ param(
     [switch]$ListEligible,
     [string]$Platform,
     [switch]$IncludeIneligible,
-    [int]$MaxDevices = 5000
+    [int]$MaxDevices = 5000,
+    [switch]$SkipCaptured,
+    [datetime]$CapturedSince = (Get-Date).AddDays(-30)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -174,6 +189,26 @@ function Select-BestRegistration($items) {
     }
 }
 
+# Device IDs (lower case) with a successful warp-diag capture since -CapturedSince, mapped to the latest
+# capture date. Asked for a week at a time in case the API limits the from/to range.
+function Get-CapturedIds {
+    $ids = @{}
+    $end = (Get-Date).ToUniversalTime().AddMinutes(1)
+    $from = $CapturedSince.ToUniversalTime()
+    while ($from -lt $end) {
+        $to = $from.AddDays(7); if ($to -gt $end) { $to = $end }
+        foreach ($c in @(Get-Paged '' @{ command_type = 'warp-diag'; status = 'SUCCESS'; from = $from.ToString('o'); to = $to.ToString('o') })) {
+            if ((Get-Prop $c 'status') -and (Get-Prop $c 'status') -ne 'SUCCESS') { continue }
+            $id = ([string](Get-Prop $c 'device_id')).ToLower(); if (-not $id) { continue }
+            $d = [string](Get-Prop $c 'created_date')
+            if (-not $ids.ContainsKey($id) -or $d -gt $ids[$id]) { $ids[$id] = $d }
+        }
+        $from = $to
+    }
+    Write-Host "$($ids.Count) device(s) already have a successful capture since $($CapturedSince.ToString('yyyy-MM-dd'))."
+    return $ids
+}
+
 function Get-SafeName([string]$s) { if (-not $s) { return 'device' }; return ($s -replace '[^\w\.-]+', '_').Trim('_') }
 
 # ---------- list mode: devices connected in the last hour ----------
@@ -200,7 +235,14 @@ if ($ListEligible) {
             }
         }
     $rows = @($rows)
-    Write-Host "$($rows.Count) device(s) connected in the last hour$(if ($Platform) { " on '$Platform'" })$(if (-not $IncludeIneligible) { ', eligible for remote capture' }) (scanned $($found.Count))."
+    $skipped = ''
+    if ($SkipCaptured -and $rows.Count) {
+        $cap = Get-CapturedIds
+        $before = $rows.Count
+        $rows = @($rows | Where-Object { -not $cap.ContainsKey(([string]$_.deviceId).ToLower()) })
+        $skipped = "; left out $($before - $rows.Count) already captured"
+    }
+    Write-Host "$($rows.Count) device(s) connected in the last hour$(if ($Platform) { " on '$Platform'" })$(if (-not $IncludeIneligible) { ', eligible for remote capture' }) (scanned $($found.Count)$skipped)."
     return $rows
 }
 
@@ -325,7 +367,14 @@ try {
         }
     }
     $list = @($targets.Values)
-    if (-not $list.Count) { Write-Warning 'No eligible devices to capture.'; return }
+    if ($SkipCaptured -and $list.Count) {
+        $cap = Get-CapturedIds
+        $list = @($list | Where-Object {
+                $id = ([string](Get-Prop $_.Dev 'deviceId')).ToLower()
+                if ($cap.ContainsKey($id)) { Add-Row $_.Term $_.Dev $null 'SKIPPED' $null "already captured $($cap[$id])"; $false } else { $true }
+            })
+    }
+    if (-not $list.Count) { Write-Warning $(if ($targets.Count) { 'Every eligible device already has a capture; nothing to start.' } else { 'No eligible devices to capture.' }); return }
 
     # ---------- quota ----------
     $q = (Invoke-Cf -Path '/quota').result
