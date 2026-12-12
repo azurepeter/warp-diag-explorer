@@ -215,6 +215,10 @@ for ($k = 0; $k -lt 6; $k++) {
   $d.Add((L $t 'ERROR' 'rustls_platform_verifier::verification::windows' 'failed to verify TLS certificate: invalid peer certificate: UnknownIssuer'))
   $d.Add((L $t.AddMilliseconds(1) 'WARN' 'connectivity_check' 'Outside-tunnel latency probe TLS handshake failed endpoint=192.0.2.3:443 err=Custom { kind: InvalidData, error: InvalidCertificate(UnknownIssuer) }'))
 }
+# The service panics while it is stopping for the reboot (logged as classification=Shutdown(...)): not a crash users see.
+$s0 = $b.AddMinutes(600)
+$d.Add((L $s0 'DEBUG' 'warp_connection::controller' 'Stopping WarpConnection state=Disconnected'))
+$d.Add((L $s0.AddMilliseconds(20) 'ERROR' 'no-filter' ('panicked at network-info\src\win\power_notifier.rs:37:13 panic.file="network-info\\src\\win\\power_notifier.rs" panic.line=37 panic.column=13 backtrace=   0: <unknown>' + "`r`n      1: <unknown>`r`n    classification=Shutdown(PowerNotifier)")))
 $r = $b.AddMinutes(600).AddSeconds(95)   # machine restarted: 95 s of silence, no stop logged
 $d.Add((L $r 'INFO' 'warp_svc::windows' 'Starting warp service with arguments: ["CloudflareWARP"]'))
 $d.Add((L $r.AddMilliseconds(2) 'INFO' 'warp_svc::windows' 'Console display state changed state=On'))
