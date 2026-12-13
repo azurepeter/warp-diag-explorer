@@ -11,7 +11,7 @@ It was built after Cloudflare's dashboard diagnostic reported "no issues" on a d
 
 ## What it detects
 
-Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 1,400 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 1,750 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
 
 **Tunnel and connectivity**
 
@@ -22,7 +22,12 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `conn-in` | Every HTTPS check through the tunnel timed out while the client said it was Connected |
 | `conn` | warp-diag's own connectivity checks failed, including the outside-tunnel check that catches TLS interception. Failures caused by warp-diag running out of files are left out |
 | `status` | The client wasn't connected when the diag was taken |
+| `degraded` | Connected, but the client itself rated the network as degraded (`NetworkDegraded`), with the packet loss and round trip it measured |
+| `manualoff` | The client had been switched off by hand (`Disconnected(Manual)`). A warning, since it's a choice rather than a fault |
+| `svcdown` | The WARP service wasn't running: warp-diag couldn't reach it and the daemon log stops before collection |
+| `statusipc` | warp-diag couldn't get the state over IPC, but the daemon log runs up to collection, so the state is unknown rather than "not connected". Seen with remote captures |
 | `flap` | The tunnel reconnected many times in one hour |
+| `dnsset` | The connection failed to start 3 or more times because DNS settings couldn't be applied (`FailedToSetDns`, usually with no adapters listed) |
 | `he` | Repeated failed connectivity checks to the Cloudflare edge |
 | `quality` | Tunnel packet loss or high latency (95th percentile RTT) |
 | `routes` | The default route kept changing, up to hundreds of times an hour |
@@ -62,6 +67,8 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 |---|---|
 | `install` | An install or upgrade failed. Names the failing installer action (for example `CleanupServicingTokenCA`, error 1603) from the UTF-16 MSI logs and quotes the failure lines. Info if a later upgrade succeeded |
 | `badver` | The installed client version was withdrawn by Cloudflare |
+| `oldver` | The client is 6 or more months older than the diag (a warning from 12 months), judged from the year and month in its version |
+| `clock` | The device clock was off Cloudflare's NTP time. Info below a minute, a warning from 60 seconds |
 | `sw` | Other VPN or security software is installed. A warning only alongside connection problems |
 | `revoked` | The device registration looks revoked or missing |
 | `auth` | Registration or authentication errors |
@@ -69,6 +76,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `ext` | The macOS network extension isn't approved or running |
 | `dexperm` | DEX traceroute tests can't run on this device |
 | `diagfd` | warp-diag itself ran out of file descriptors while collecting, so parts of the diag are missing. Usually thousands of old snapshot files |
+| `diagipc` | The service timed out answering warp-diag during collection (`daemon_info_collection_error.txt`). Usually alongside the tunnel loop, a crash or a stall |
 | `uptime`, `top` | Info: device uptime, and the most frequent warnings and errors |
 
 ## Privacy
