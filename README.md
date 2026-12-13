@@ -5,9 +5,71 @@ A browser-only analyser for Cloudflare WARP / Cloudflare One Client diag zips fr
 - a plain-English headline and findings, ranked critical → info
 - a per-minute chart of the daemon logs, with problem windows shaded
 - merged, filterable logs, a file browser and device facts
-- a Markdown summary you can copy
+- a Markdown summary you can copy, and a plain-text email for Cloudflare Support with personal details masked
 
 It was built after Cloudflare's dashboard diagnostic reported "no issues" on a diag where a stale GUI, left running after a package upgrade, was flooding the daemon with IPC requests.
+
+## What it detects
+
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 1,400 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+
+**Tunnel and connectivity**
+
+| Finding | What it means |
+|---|---|
+| `tunloop` | Windows: the tunnel adapter is stopped seconds after connecting, over and over (`TunDriverStopped`). Critical from 30 cycles in one hour |
+| `tundrop` | The tunnel connection fails within a minute of connecting, over and over, for a reason other than the adapter stopping. Seen on macOS as `SocketSend`/`AddrNotAvailable` on WireGuard and `BrokenPipe` on MASQUE |
+| `conn-in` | Every HTTPS check through the tunnel timed out while the client said it was Connected |
+| `conn` | warp-diag's own connectivity checks failed, including the outside-tunnel check that catches TLS interception. Failures caused by warp-diag running out of files are left out |
+| `status` | The client wasn't connected when the diag was taken |
+| `flap` | The tunnel reconnected many times in one hour |
+| `he` | Repeated failed connectivity checks to the Cloudflare edge |
+| `quality` | Tunnel packet loss or high latency (95th percentile RTT) |
+| `routes` | The default route kept changing, up to hundreds of times an hour |
+| `fw10013` | Windows error 10013: local socket permissions blocked the tunnel |
+| `cert` | TLS certificate errors talking to Cloudflare |
+| `cp` | A captive portal was detected |
+
+**DNS**
+
+| Finding | What it means |
+|---|---|
+| `dnscheck` | The DNS connectivity check failed |
+| `dnsto` | A high share of DNS queries timed out |
+| `doh` | DNS-over-HTTPS requests to Cloudflare failed |
+| `port53` | Another program holds port 53 |
+| `fb` | No DNS fallback servers are configured |
+| `resolv` | `resolv.conf` has characters the client can't parse |
+
+**Client service and app**
+
+| Finding | What it means |
+|---|---|
+| `panic` | A WARP process crashed. Lists the crash reasons (most often the watchdog killing an unresponsive connection actor) and whether it was recent |
+| `shutpanic` | Info only: the service panicked while it was already stopping (`classification=Shutdown(...)`, or within 5 s of a shutdown). Not counted as a crash. Out-of-memory, paging-file and hang panics still count as crashes |
+| `restarts` | The service started more than once. A warning only when a start followed a crash rather than a clean stop |
+| `watchdog` | The daemon's main loop stalled |
+| `fd` | The daemon ran out of file descriptors or sockets |
+| `stale-gui` | The app kept running from an old build that an upgrade had deleted |
+| `ipc-storm` | The app flooded the daemon with IPC requests. Short bursts when the app starts are info |
+| `gui-ipc`, `gui-many`, `gui-old` | The app kept failing to talk to the daemon, per signed-in user; older errors only are info |
+| `gui-ver` | The app and the daemon report different versions |
+| `churn` | The daemon logs only cover a short span; anything earlier was overwritten |
+
+**Device, install and policy**
+
+| Finding | What it means |
+|---|---|
+| `install` | An install or upgrade failed. Names the failing installer action (for example `CleanupServicingTokenCA`, error 1603) from the UTF-16 MSI logs and quotes the failure lines. Info if a later upgrade succeeded |
+| `badver` | The installed client version was withdrawn by Cloudflare |
+| `sw` | Other VPN or security software is installed. A warning only alongside connection problems |
+| `revoked` | The device registration looks revoked or missing |
+| `auth` | Registration or authentication errors |
+| `perm` | The daemon was refused permission |
+| `ext` | The macOS network extension isn't approved or running |
+| `dexperm` | DEX traceroute tests can't run on this device |
+| `diagfd` | warp-diag itself ran out of file descriptors while collecting, so parts of the diag are missing. Usually thousands of old snapshot files |
+| `uptime`, `top` | Info: device uptime, and the most frequent warnings and errors |
 
 ## Privacy
 
@@ -15,7 +77,7 @@ Everything happens in the browser. The page makes no network requests apart from
 
 ## Many diags at once
 
-The **Batch** tab analyses a whole folder of diag zips: one row per diag with its headline, critical and warning findings, client version and log span, sorted worst first. Click a row to open that diag in full, or export the table as CSV or Markdown. Dropping several zips anywhere also opens Batch.
+The **Batch** tab analyses a whole folder of diag zips: one row per diag with its headline, critical and warning findings, client version and log span, sorted worst first. Click a row to open that diag in full, or export the table as CSV or Markdown. **Email Cloudflare Support** groups the findings across the fleet: each issue with its device count, client versions, platforms and error kinds, plus a question for Cloudflare. Issues on only a few devices go on one "Also seen" line. Hostnames, emails and user paths are masked. Dropping several zips anywhere also opens Batch.
 
 To collect diags remotely, use `tools/Invoke-WarpDiagCapture.ps1`. It uses the Cloudflare DEX remote captures API to:
 
