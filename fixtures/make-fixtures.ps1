@@ -260,4 +260,29 @@ $wp = @{
   'warp-diag-log.txt' = "2026-12-10T08:00:01.000Z DEBUG hickory_net::udp::udp_stream: unable to bind port, attempt: 0: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)`r`n"
 }
 New-Zip (Join-Path $Out 'winpanic.zip') $wp
+
+# ---------------- Windows: degraded network, DNS settings that won't apply, a drifting clock, an old build (made-up values) ----------------
+# From the 2026-12-13 sample. Expected: degraded, dnsset, diagipc and oldver warnings, clock as a warning (90 s).
+$b = [datetime]::SpecifyKind([datetime]'2026-12-12T08:00:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=8001 run_id=d'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2025.10.186.0'))
+for ($m = 1; $m -lt 600; $m += 7) { $d.Add((L $b.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+for ($k = 0; $k -lt 4; $k++) {
+  $t = $b.AddMinutes(100 + 30 * $k)
+  $d.Add((L $t 'DEBUG' 'warp_connection::dns::dns_recovery::windows' 'Applying DNS settings ADVERTISED_DNS_TARGETS=[127.0.2.2, 127.0.2.3] v4_ifaces=[] v6_ifaces=[]'))
+  $d.Add((L $t.AddMilliseconds(1) 'ERROR' 'warp_connection::dns::dns_recovery::windows' 'Error setting DNS servers Custom { kind: Other, error: "No DNS settings applied" }'))
+  $d.Add((L $t.AddMilliseconds(2) 'DEBUG' 'warp_connection::connection' 'WARP connection startup failed error=FailedToSetDns(FailedToSetDns)'))
+}
+$d.Add((L $b.AddMinutes(200) 'WARN' 'cf_ntp_client::clock' 'System clock differs significantly from NTP time ntp_server="time.example.com" offset_seconds=12.5 ntp_server_is_ahead=false'))
+$d.Add((L $b.AddMinutes(400) 'WARN' 'cf_ntp_client::clock' 'System clock differs significantly from NTP time ntp_server="time.example.com" offset_seconds=90.25 ntp_server_is_ahead=false'))
+$wd = @{
+  'platform.txt' = "windows`r`n"
+  'version.txt' = "Version: 2025.10.186.0`r`n"
+  'warp-status.txt' = "Ok(Connected { network_health: NetworkDegraded { loss_percent: 6.25, rtt_ms: 420 }, edge_connection_source_ip: Some(192.0.2.20) })`r`n"
+  'daemon_info_collection_error.txt' = "The IPC call hit a timeout and could not be processed`r`n"
+  'date.txt' = "Sat, 12 Dec 2026 18:00:00 +0000`r`n"
+  'daemon.log' = ($d -join "`r`n") + "`r`n"
+}
+New-Zip (Join-Path $Out 'winstatus.zip') $wd
 Get-ChildItem $Out -Filter *.zip | Select-Object Name, Length
