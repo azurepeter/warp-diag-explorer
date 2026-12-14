@@ -265,7 +265,8 @@ $wp = @{
 New-Zip (Join-Path $Out 'winpanic.zip') $wp
 
 # ---------------- Windows: degraded network, DNS settings that won't apply, a drifting clock, an old build (made-up values) ----------------
-# From the 2026-12-13 sample. Expected: degraded, dnsset, diagipc and oldver warnings, clock as a warning (90 s).
+# From the 2026-12-13 sample. Expected: degraded, dnsset, diagipc and oldver warnings, clock as a warning (90 s),
+# and wintun: the tunnel adapter failed to set up 3 times (2026-12-14 sample).
 $b = [datetime]::SpecifyKind([datetime]'2026-12-12T08:00:00', 'Utc')
 $d = New-Object Collections.Generic.List[string]
 $d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=8001 run_id=d'))
@@ -276,6 +277,12 @@ for ($k = 0; $k -lt 4; $k++) {
   $d.Add((L $t 'DEBUG' 'warp_connection::dns::dns_recovery::windows' 'Applying DNS settings ADVERTISED_DNS_TARGETS=[127.0.2.2, 127.0.2.3] v4_ifaces=[] v6_ifaces=[]'))
   $d.Add((L $t.AddMilliseconds(1) 'ERROR' 'warp_connection::dns::dns_recovery::windows' 'Error setting DNS servers Custom { kind: Other, error: "No DNS settings applied" }'))
   $d.Add((L $t.AddMilliseconds(2) 'DEBUG' 'warp_connection::connection' 'WARP connection startup failed error=FailedToSetDns(FailedToSetDns)'))
+}
+for ($k = 0; $k -lt 3; $k++) {
+  $t = $b.AddMinutes(250 + 20 * $k)
+  $d.Add((L $t 'ERROR' 'wintun' 'Timed out waiting for device query: The wait operation timed out. (Code 0x00000102)'))
+  $d.Add((L $t.AddMilliseconds(5) 'ERROR' 'wintun' 'Failed to setup adapter (problem code: 0x1, ntstatus: 0xC0000467): The process cannot access the file because it is being used by another process. (Code 0x00000020)'))
+  $d.Add((L $t.AddMilliseconds(9) 'DEBUG' 'warp_connection::connection' 'WARP connection startup failed error=IoError(AnnotatedIoError)'))
 }
 $d.Add((L $b.AddMinutes(200) 'WARN' 'cf_ntp_client::clock' 'System clock differs significantly from NTP time ntp_server="time.example.com" offset_seconds=12.5 ntp_server_is_ahead=false'))
 $d.Add((L $b.AddMinutes(400) 'WARN' 'cf_ntp_client::clock' 'System clock differs significantly from NTP time ntp_server="time.example.com" offset_seconds=90.25 ntp_server_is_ahead=false'))
