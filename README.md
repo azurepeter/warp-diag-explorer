@@ -11,7 +11,7 @@ It was built after Cloudflare's dashboard diagnostic reported "no issues" on a d
 
 ## What it detects
 
-Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 1,750 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 2,500 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
 
 **Tunnel and connectivity**
 
@@ -23,7 +23,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `conn` | warp-diag's own connectivity checks failed, including the outside-tunnel check that catches TLS interception. Failures caused by warp-diag running out of files are left out |
 | `status` | The client wasn't connected when the diag was taken |
 | `degraded` | Connected, but the client itself rated the network as degraded (`NetworkDegraded`), with the packet loss and round trip it measured |
-| `manualoff` | The client had been switched off by hand (`Disconnected(Manual)`). A warning, since it's a choice rather than a fault |
+| `manualoff` | The client had been switched off or paused by hand (`Disconnected(Manual)` or `Disconnected(Paused)`). A warning, since it's a choice rather than a fault |
 | `svcdown` | The WARP service wasn't running: warp-diag couldn't reach it and the daemon log stops before collection |
 | `statusipc` | warp-diag couldn't get the state over IPC, but the daemon log runs up to collection, so the state is unknown rather than "not connected". Seen with remote captures |
 | `flap` | The tunnel reconnected many times in one hour |
@@ -43,7 +43,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `dnsto` | A high share of DNS queries timed out |
 | `doh` | DNS-over-HTTPS requests to Cloudflare failed |
 | `port53` | Another program holds port 53 |
-| `fb` | No DNS fallback servers are configured |
+| `fb` | `warp-dns-fallbacks.txt` is empty, so local-domain fallback queries had nowhere to go. A warning only when DNS is also failing; otherwise info, as it's often momentary |
 | `resolv` | `resolv.conf` has characters the client can't parse |
 
 **Client service and app**
