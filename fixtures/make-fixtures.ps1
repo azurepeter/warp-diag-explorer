@@ -175,6 +175,9 @@ $sext = @(
 $xpc = @(
   (L $b.AddMinutes(20) 'INFO' 'xpc' '(system/com.example.helper [8123]) <Notice>: exited due to SIGSEGV | sent by exc handler[8123], ran for 1000ms')
   (L $b.AddMinutes(21) 'INFO' 'xpc' '(gui/501 [9001]) <Warning>: failed activation: name = com.example.agent, error = 1: Operation not permitted')
+  # a user's own keep-alive script with "warp" in its launchd label (2026-12-14 sample): not the client crashing
+  (L $b.AddMinutes(22) 'INFO' 'xpc' '(gui/501/com.example.warp-keepalive [9101]) <Notice>: exited due to exit(1), ran for 36908ms')
+  (L $b.AddMinutes(52) 'INFO' 'xpc' '(gui/501/com.example.warp-keepalive [9188]) <Notice>: exited due to exit(1), ran for 37534ms')
 ) -join "`n"
 $inst = @(
   '2026-12-04 11:38:54+01 mac-test2 installd[700]: PackageKit: ----- Begin install -----'
@@ -285,4 +288,21 @@ $wd = @{
   'daemon.log' = ($d -join "`r`n") + "`r`n"
 }
 New-Zip (Join-Path $Out 'winstatus.zip') $wd
+
+# ---------------- Linux: paused when collected, empty fallback list, nothing else wrong (made-up values) ----------------
+# From the 2026-12-14 sample. Expected: manualoff warning (paused) and fb as info only.
+$b = [datetime]::SpecifyKind([datetime]'2026-12-13T08:00:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=9001 run_id=l'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.3927.0'))
+for ($m = 1; $m -lt 600; $m += 7) { $d.Add((L $b.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+$lp = @{
+  'platform.txt' = "linux`n"
+  'version.txt' = "Version: 2026.9.3927.0`n"
+  'warp-status.txt' = "Ok(Disconnected(Paused))`n"
+  'warp-dns-fallbacks.txt' = ""
+  'date.txt' = "Sun Dec 13 18:00:00 UTC 2026`n"
+  'daemon.log' = ($d -join "`n") + "`n"
+}
+New-Zip (Join-Path $Out 'linpaused.zip') $lp
 Get-ChildItem $Out -Filter *.zip | Select-Object Name, Length
