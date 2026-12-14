@@ -28,6 +28,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `statusipc` | warp-diag couldn't get the state over IPC, but the daemon log runs up to collection, so the state is unknown rather than "not connected". Seen with remote captures |
 | `flap` | The tunnel reconnected many times in one hour |
 | `dnsset` | The connection failed to start 3 or more times because DNS settings couldn't be applied (`FailedToSetDns`, usually with no adapters listed) |
+| `wintun` | Windows: the wintun tunnel adapter couldn't be created 3 or more times, typically "being used by another process" (ntstatus `0xC0000467`), often with `IoError` startup failures. One failure that the next attempt recovers from is normal and stays quiet |
 | `he` | Repeated failed connectivity checks to the Cloudflare edge |
 | `quality` | Tunnel packet loss or high latency (95th percentile RTT) |
 | `routes` | The default route kept changing, up to hundreds of times an hour |
