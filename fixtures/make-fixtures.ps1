@@ -229,6 +229,13 @@ $d.Add((L $r.AddMilliseconds(3) 'INFO' 'warp_svc::windows' 'Global user presence
 $d.Add((L $r.AddMilliseconds(90) 'INFO' 'warp::warp_service' 'Starting WarpService pid=5002 run_id=s2'))
 $d.Add((L $r.AddMilliseconds(91) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
 for ($m = 1; $m -lt 120; $m += 7) { $d.Add((L $r.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+# The user reset the registration from the app and re-enrolled: the server-side delete returns 404 "Registration
+# not found" (from the 2026-12-15 sample). That is cleanup after a user action, not a revoked device.
+$t = $r.AddMinutes(121)
+$d.Add((L $t 'DEBUG' 'actor_ipc::dispatch' 'Ipc request: 00000000-0000-4000-8000-000000000001; DeleteRegistration'))
+$d.Add((L $t.AddSeconds(2) 'ERROR' 'api_request{request_id=00000000-0000-4000-8000-000000000002 request=delete_registration}: warp_api_client::client::wdapi' 'Failed API Request endpoint=DeleteRegistrationRequest(DeleteRegistrationEndpoint { registration_id: Teams("00000000-0000-4000-8000-000000000003") }) err=ApiFailure { code: 404, message: "Registration not found" }'))
+$d.Add((L $t.AddSeconds(2) 'DEBUG' 'api_request{request_id=00000000-0000-4000-8000-000000000002 request=delete_registration}: warp_api_client::errors' 'API error code requires daemon action=DeleteRegistration status_code=404 error_message=WarpApiErrorMessage { code: 1006, message: Some("Registration not found") } url=None'))
+for ($m = 123; $m -lt 160; $m += 7) { $d.Add((L $r.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
 $ws = @{
   'platform.txt' = "windows`r`n"
   'version.txt' = "Version: 2026.9.4083.0`r`n"
