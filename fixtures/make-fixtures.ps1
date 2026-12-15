@@ -244,6 +244,8 @@ $ws = @{
   'daemon.log' = ($d -join "`r`n") + "`r`n"
   'gui-log-olduser.log' = "[2026-07-24T11:07:51.000Z][INFO][3100] VersionInfo: version=2026.6.880.0`r`n[2026-07-24T11:07:52.000Z][INFO][3100] Window visibility changed`r`n"
   'gui-log-testuser.log' = "[2026-12-09T18:00:00.000Z][INFO][3200] VersionInfo: version=2026.9.4083.0`r`n"
+  # One brief main-loop stall in the last day: common on healthy devices, info only (2026-12-15 sample).
+  'taskdump.log' = (L $r.AddMinutes(100) 'DEBUG' 'task-dump' 'Dumping task state source="main-loop-watchdog" missed_ticks=5') + "`r`n"
 }
 New-Zip (Join-Path $Out 'winshared.zip') $ws
 
@@ -267,6 +269,8 @@ $wp = @{
   'warp-status.txt' = "Ok(Connected { network_health: NetworkHealthy })`r`n"
   'date.txt' = "Thu, 10 Dec 2026 08:00:00 +0000`r`n"
   'daemon.log' = ($d -join "`r`n") + "`r`n"
+  # Three stalls around the crash: a warning.
+  'taskdump.log' = ((0..2 | ForEach-Object { L $t.AddSeconds(-20 + 5 * $_) 'DEBUG' 'task-dump' ('Dumping task state source="main-loop-watchdog" missed_ticks={0}' -f (5 * ($_ + 1))) }) -join "`r`n") + "`r`n"
   'warp-diag-log.txt' = "2026-12-10T08:00:01.000Z DEBUG hickory_net::udp::udp_stream: unable to bind port, attempt: 0: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)`r`n"
 }
 New-Zip (Join-Path $Out 'winpanic.zip') $wp

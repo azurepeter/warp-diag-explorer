@@ -11,7 +11,7 @@ It was built after Cloudflare's dashboard diagnostic reported "no issues" on a d
 
 ## What it detects
 
-Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 2,900 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 3,200 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
 
 **Tunnel and connectivity**
 
@@ -54,7 +54,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `panic` | A WARP process crashed. Lists the crash reasons (most often the watchdog killing an unresponsive connection actor) and whether it was recent |
 | `shutpanic` | Info only: the service panicked while it was already stopping (`classification=Shutdown(...)`, or within 5 s of a shutdown). Not counted as a crash. Out-of-memory, paging-file and hang panics still count as crashes |
 | `restarts` | The service started more than once. A warning only when a start followed a crash rather than a clean stop |
-| `watchdog` | The daemon's main loop stalled |
+| `watchdog` | The daemon's main loop stalled 3 or more times in the day before the logs. One or two brief stalls are common on healthy devices and are info only |
 | `fd` | The daemon ran out of file descriptors or sockets |
 | `stale-gui` | The app kept running from an old build that an upgrade had deleted |
 | `ipc-storm` | The app flooded the daemon with IPC requests. Short bursts when the app starts are info |
