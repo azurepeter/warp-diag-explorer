@@ -11,7 +11,7 @@ It was built after Cloudflare's dashboard diagnostic reported "no issues" on a d
 
 ## What it detects
 
-Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 2,500 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 2,900 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
 
 **Tunnel and connectivity**
 
@@ -71,7 +71,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `oldver` | The client is 6 or more months older than the diag (a warning from 12 months), judged from the year and month in its version |
 | `clock` | The device clock was off Cloudflare's NTP time. Info below a minute, a warning from 60 seconds |
 | `sw` | Other VPN or security software is installed. A warning only alongside connection problems |
-| `revoked` | The device registration looks revoked or missing |
+| `revoked` | The device registration looks revoked or missing. A registration the user reset from the app (the server's 404 "Registration not found" on cleanup) doesn't count |
 | `auth` | Registration or authentication errors |
 | `perm` | The daemon was refused permission |
 | `ext` | The macOS network extension isn't approved or running |
