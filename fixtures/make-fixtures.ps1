@@ -212,6 +212,8 @@ $d = New-Object Collections.Generic.List[string]
 $d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=5001 run_id=s1'))
 $d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
 for ($m = 1; $m -lt 600; $m += 7) { $d.Add((L $b.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+# One burst of 401s hours before the diag, after which the client carried on: info only (2026-12-16 sample).
+$d.Add((L $b.AddMinutes(90) 'WARN' 'actor_notification::connection' 'Failed to connect to notification service (reg_id=t.00000000-0000-4000-8000-000000000011): HTTP error: 401 Unauthorized trace_log_count=0'))
 for ($k = 0; $k -lt 12; $k++) { $d.Add((L $b.AddMinutes(60 + 20 * $k) 'ERROR' 'connectivity_check' 'DNS connectivity check failed to resolve host="connectivity-check.warp-svc."')) }
 for ($k = 0; $k -lt 6; $k++) {
   $t = $b.AddMinutes(300 + $k)
@@ -297,6 +299,8 @@ for ($k = 0; $k -lt 3; $k++) {
 }
 $d.Add((L $b.AddMinutes(200) 'WARN' 'cf_ntp_client::clock' 'System clock differs significantly from NTP time ntp_server="time.example.com" offset_seconds=12.5 ntp_server_is_ahead=false'))
 $d.Add((L $b.AddMinutes(400) 'WARN' 'cf_ntp_client::clock' 'System clock differs significantly from NTP time ntp_server="time.example.com" offset_seconds=90.25 ntp_server_is_ahead=false'))
+# A 401 ten minutes before the diag: still a warning (auth).
+$d.Add((L $b.AddMinutes(590) 'WARN' 'actor_notification::connection' 'Failed to connect to notification service (reg_id=t.00000000-0000-4000-8000-000000000010): HTTP error: 401 Unauthorized trace_log_count=0'))
 $wd = @{
   'platform.txt' = "windows`r`n"
   'version.txt' = "Version: 2025.10.186.0`r`n"

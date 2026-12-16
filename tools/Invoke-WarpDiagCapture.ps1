@@ -342,7 +342,7 @@ try {
             $dev = [pscustomobject]@{ deviceName = $names[[string]$c.device_id]; device_id = $c.device_id; user_email = $c.user_email }
             $term = if ($dev.deviceName) { $dev.deviceName } else { '' }
             try { $p = Save-Capture $c $dev; Add-Row $term $dev $c.id 'SUCCESS' (Split-Path $p -Leaf) 'downloaded' }
-            catch { Add-Row $term $dev $c.id 'SUCCESS' '' ("download failed: " + $_.Exception.Message) }
+            catch { Add-Row $term $dev $c.id 'NOT DOWNLOADED' '' ("capture finished but the download failed; rerun with -DownloadOnly later: " + $_.Exception.Message) }
         }
         return
     }
@@ -425,7 +425,7 @@ try {
             $x = $pending[$c.id]
             if ($c.status -eq 'SUCCESS') {
                 try { $p = Save-Capture $c $x.Dev; Add-Row $x.Term $x.Dev $c.id 'SUCCESS' (Split-Path $p -Leaf) '' }
-                catch { Add-Row $x.Term $x.Dev $c.id 'SUCCESS' '' ('download failed: ' + $_.Exception.Message) }
+                catch { Add-Row $x.Term $x.Dev $c.id 'NOT DOWNLOADED' '' ('capture finished but the download failed; rerun with -DownloadOnly later: ' + $_.Exception.Message) }
                 $pending.Remove($c.id)
             }
             elseif ($c.status -eq 'FAILED') { Add-Row $x.Term $x.Dev $c.id 'FAILED' '' 'capture failed or timed out on the device'; $pending.Remove($c.id) }

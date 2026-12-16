@@ -11,7 +11,7 @@ It was built after Cloudflare's dashboard diagnostic reported "no issues" on a d
 
 ## What it detects
 
-Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 3,200 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 3,400 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
 
 **Tunnel and connectivity**
 
@@ -72,7 +72,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `clock` | The device clock was off Cloudflare's NTP time. Info below a minute, a warning from 60 seconds |
 | `sw` | Other VPN or security software is installed. A warning only alongside connection problems |
 | `revoked` | The device registration looks revoked or missing. A registration the user reset from the app (the server's 404 "Registration not found" on cleanup) doesn't count |
-| `auth` | Registration or authentication errors |
+| `auth` | Registration or authentication errors. Info only when none fall in the 2 hours before the diag and the client is connected, since a single burst of 401s that clears on its own isn't a fault |
 | `perm` | The daemon was refused permission |
 | `ext` | The macOS network extension isn't approved or running |
 | `dexperm` | DEX traceroute tests can't run on this device |
@@ -94,7 +94,7 @@ To collect diags remotely, use `tools/Invoke-WarpDiagCapture.ps1`. It uses the C
 2. with `-SkipCaptured`, leave out devices that already have a successful capture, so reruns don't spend quota on them
 3. check the account's capture quota
 4. start `warp-diag` captures, 10 devices per request (the API's limit)
-5. poll until each finishes, then download every zip into a dated folder (default `~\warp-diags\`), plus a `manifest.csv`
+5. poll until each finishes, then download every zip into a dated folder (default `~\warp-diags\`), plus a `manifest.csv`. A capture that finished but couldn't be downloaded is marked `NOT DOWNLOADED`; rerun with `-DownloadOnly` later to fetch it
 
 ```powershell
 # List devices connected in the last hour that can take a capture (starts nothing)
