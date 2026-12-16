@@ -238,6 +238,15 @@ $d.Add((L $t 'DEBUG' 'actor_ipc::dispatch' 'Ipc request: 00000000-0000-4000-8000
 $d.Add((L $t.AddSeconds(2) 'ERROR' 'api_request{request_id=00000000-0000-4000-8000-000000000002 request=delete_registration}: warp_api_client::client::wdapi' 'Failed API Request endpoint=DeleteRegistrationRequest(DeleteRegistrationEndpoint { registration_id: Teams("00000000-0000-4000-8000-000000000003") }) err=ApiFailure { code: 404, message: "Registration not found" }'))
 $d.Add((L $t.AddSeconds(2) 'DEBUG' 'api_request{request_id=00000000-0000-4000-8000-000000000002 request=delete_registration}: warp_api_client::errors' 'API error code requires daemon action=DeleteRegistration status_code=404 error_message=WarpApiErrorMessage { code: 1006, message: Some("Registration not found") } url=None'))
 for ($m = 123; $m -lt 160; $m += 7) { $d.Add((L $r.AddMinutes($m) 'DEBUG' 'actor_connection::handler' 'Connection healthy')) }
+# connectivity.txt builder: every inside-tunnel trace timed out; the outside-tunnel trace either worked or timed out too.
+$connTO = { param([bool]$outsideOk)
+  $to = { param($h, $via) "Error Tracing '$h' via ${via}:`r`nreqwest::Error { kind: Request, url: `"https://$h/cdn-cgi/trace`", source: TimedOut }`r`n`r`n" }
+  "`r`n====================================================================`r`nTunnel Endpoint`r`n====================================================================`r`n`r`n162.159.193.5`r`n`r`n" +
+  "====================================================================`r`nTrace Result`r`n====================================================================`r`n`r`nInside Tunnel`r`n-------------`r`n`r`n" +
+  (& $to 'connectivity.cloudflareclient.com' '162.159.137.65') + (& $to 'connectivity.cloudflareclient.com' '162.159.138.65') +
+  "Outside Tunnel`r`n--------------`r`n`r`n" +
+  (& $trace '162.159.193.5' $false 'Os { code: 10013, kind: PermissionDenied, message: "An attempt was made to access a socket in a way forbidden by its access permissions." }') +
+  $(if ($outsideOk) { & $trace '162.159.192.1' $true '' } else { & $to 'engage.cloudflareclient.com' '162.159.192.1' }) }
 $ws = @{
   'platform.txt' = "windows`r`n"
   'version.txt' = "Version: 2026.9.4083.0`r`n"
@@ -248,6 +257,9 @@ $ws = @{
   'gui-log-testuser.log' = "[2026-12-09T18:00:00.000Z][INFO][3200] VersionInfo: version=2026.9.4083.0`r`n"
   # One brief main-loop stall in the last day: common on healthy devices, info only (2026-12-15 sample).
   'taskdump.log' = (L $r.AddMinutes(100) 'DEBUG' 'task-dump' 'Dumping task state source="main-loop-watchdog" missed_ticks=5') + "`r`n"
+  # warp-diag's checks timed out inside AND outside the tunnel: the device or warp-diag was stuck, not the tunnel.
+  # Info only (13 of 14 such devices in the 2026-12-16 sample).
+  'connectivity.txt' = (& $connTO $false)
 }
 New-Zip (Join-Path $Out 'winshared.zip') $ws
 
@@ -265,6 +277,11 @@ $d.Add((L $t.AddMilliseconds(5) 'ERROR' 'no-filter' "panicked at warp\src\warp_s
 $d.Add('Critical task unexpectedly stopped')
 $d.Add((L $t.AddSeconds(4) 'INFO' 'warp::warp_service' 'Starting WarpService pid=7002 run_id=q'))
 $d.Add((L $t.AddSeconds(4).AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+# The app reconnects to the restarted service with a one-second burst that trips the in-flight quota:
+# catching up after a start, so ipc-storm is info, not critical (2026-12-16 sample).
+$q = $t.AddSeconds(10)
+for ($k = 0; $k -lt 120; $k++) { $d.Add((L $q.AddMilliseconds(5 * $k) 'DEBUG' 'actor_ipc::dispatch' ('Ipc request: 00000000-0000-4000-9000-{0:D12}; {1}' -f $k, @('GetMDMConfigurations', 'GetAppSettings')[$k % 2]))) }
+for ($k = 0; $k -lt 40; $k++) { $d.Add((L $q.AddMilliseconds(5 * $k + 2) 'WARN' 'actor_ipc::handler' ('IPC client exceeded in-flight request quota; rejecting request id=00000000-0000-4000-a000-{0:D12} request_type=GetAppSettings quota=32' -f $k))) }
 $wp = @{
   'platform.txt' = "windows`r`n"
   'version.txt' = "2026.9.4083.0`r`n"
@@ -274,6 +291,8 @@ $wp = @{
   # Three stalls around the crash: a warning.
   'taskdump.log' = ((0..2 | ForEach-Object { L $t.AddSeconds(-20 + 5 * $_) 'DEBUG' 'task-dump' ('Dumping task state source="main-loop-watchdog" missed_ticks={0}' -f (5 * ($_ + 1))) }) -join "`r`n") + "`r`n"
   'warp-diag-log.txt' = "2026-12-10T08:00:01.000Z DEBUG hickory_net::udp::udp_stream: unable to bind port, attempt: 0: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)`r`n"
+  # Inside-tunnel traces timed out while the outside one worked: a real tunnel problem (conn-in warning).
+  'connectivity.txt' = (& $connTO $true)
 }
 New-Zip (Join-Path $Out 'winpanic.zip') $wp
 

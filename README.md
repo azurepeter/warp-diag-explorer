@@ -11,7 +11,7 @@ It was built after Cloudflare's dashboard diagnostic reported "no issues" on a d
 
 ## What it detects
 
-Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 3,400 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
+Each finding says what went wrong and when, quotes the log lines behind it (click one to open it in the logs), and lists what to check next. The rules were tuned on about 3,700 real diags from a large Windows, macOS and Linux fleet, so benign noise stays quiet.
 
 **Tunnel and connectivity**
 
@@ -19,7 +19,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 |---|---|
 | `tunloop` | Windows: the tunnel adapter is stopped seconds after connecting, over and over (`TunDriverStopped`). Critical from 30 cycles in one hour |
 | `tundrop` | The tunnel connection fails within a minute of connecting, over and over, for a reason other than the adapter stopping. Seen on macOS as `SocketSend`/`AddrNotAvailable` on WireGuard and `BrokenPipe` on MASQUE |
-| `conn-in` | Every HTTPS check through the tunnel timed out while the client said it was Connected |
+| `conn-in` | Every HTTPS check through the tunnel timed out while the client said it was Connected. If warp-diag's outside-tunnel check timed out too, the device or warp-diag was stuck, not the tunnel: that is info |
 | `conn` | warp-diag's own connectivity checks failed, including the outside-tunnel check that catches TLS interception. Failures caused by warp-diag running out of files are left out |
 | `status` | The client wasn't connected when the diag was taken |
 | `degraded` | Connected, but the client itself rated the network as degraded (`NetworkDegraded`), with the packet loss and round trip it measured |
@@ -57,7 +57,7 @@ Each finding says what went wrong and when, quotes the log lines behind it (clic
 | `watchdog` | The daemon's main loop stalled 3 or more times in the day before the logs. One or two brief stalls are common on healthy devices and are info only |
 | `fd` | The daemon ran out of file descriptors or sockets |
 | `stale-gui` | The app kept running from an old build that an upgrade had deleted |
-| `ipc-storm` | The app flooded the daemon with IPC requests. Short bursts when the app starts are info |
+| `ipc-storm` | The app flooded the daemon with IPC requests. Short bursts when the app starts, and bursts that all fall within 2 minutes of a service start (the app reconnecting after a boot or crash), are info |
 | `gui-ipc`, `gui-many`, `gui-old` | The app kept failing to talk to the daemon, per signed-in user; older errors only are info |
 | `gui-ver` | The app and the daemon report different versions |
 | `churn` | The daemon logs only cover a short span; anything earlier was overwritten |
