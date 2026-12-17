@@ -254,7 +254,14 @@ $ws = @{
   'date.txt' = "Wed, 09 Dec 2026 20:00:00 +0000`r`n"
   'daemon.log' = ($d -join "`r`n") + "`r`n"
   'gui-log-olduser.log' = "[2026-07-24T11:07:51.000Z][INFO][3100] VersionInfo: version=2026.6.880.0`r`n[2026-07-24T11:07:52.000Z][INFO][3100] Window visibility changed`r`n"
-  'gui-log-testuser.log' = "[2026-12-09T18:00:00.000Z][INFO][3200] VersionInfo: version=2026.9.4083.0`r`n"
+  # The 2026.9 Windows app dumps its state with "ipcError: null" (not an IPC error) and shows its window at each
+  # connect stage: no daemon errors, so info only (2026-12-17 sample).
+  'gui-log-testuser.log' = "[2026-12-09T18:00:00.000Z][INFO][3200] VersionInfo: version=2026.9.4083.0`r`n" +
+    ((0..7 | ForEach-Object { "[2026-12-09T18:00:0$_.000Z][INFO][3200] (Memory: 100 bytes) onChange(UIStatusMessageCubit, Change { currentState: UIStatusMessageState.initialized(isTeams: true, ipcError: null) })" }) -join "`r`n") + "`r`n" +
+    ((10..21 | ForEach-Object { "[2026-12-09T18:01:$_.000Z][INFO][3200] (Memory: 100 bytes) showWindow: START - lifecycle=null, forceToFront=false" }) -join "`r`n") + "`r`n" +
+    # Also not daemon failures: another user's app status ignored, and the daemon answering "no registration".
+    ((30..35 | ForEach-Object { "[2026-12-09T18:01:$_.000Z][INFO][3200] Ignoring status update meant for other GUI instance tag: IpcError |Warp.UI.IPC.Connection.WarpConnection|" }) -join "`r`n") + "`r`n" +
+    ((40..45 | ForEach-Object { "[2026-12-09T18:01:$_.000Z][ERROR][3200] (Memory: 100 bytes) Cache<ClientAppSettings> fetch error: IpcError.unexpectedStatus(field0: IpcStatus.missingRegistration())" }) -join "`r`n") + "`r`n"
   # One brief main-loop stall in the last day: common on healthy devices, info only (2026-12-15 sample).
   'taskdump.log' = (L $r.AddMinutes(100) 'DEBUG' 'task-dump' 'Dumping task state source="main-loop-watchdog" missed_ticks=5') + "`r`n"
   # warp-diag's checks timed out inside AND outside the tunnel: the device or warp-diag was stuck, not the tunnel.

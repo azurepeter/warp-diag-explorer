@@ -440,7 +440,9 @@ function detect(){
   const guiRef=dm&&isFinite(dm.t0)?dm.t0-864e5:-Infinity;const guiOld=[],guiNow=[];
   for(const X of guiFams){
     const rec=i=>!(X.t[i]<guiRef);
-    const boot0=grep(X,/Bootstrap failed|Error initializing client/i),nod0=grep(X,/DaemonNotRunning|daemon (still )?not available|Error creating IPC client|Failed to connect to (the )?daemon|IPC error|IpcError|(?:daemon|ipc|warp[-_]svc)[^\n]{0,80}Connection refused/i).filter(i=>!/Connectivity verifier/i.test(X.msg[i]));
+    // not failures: the old Windows app ignoring another user's status ("meant for other GUI instance tag: IpcError"), the daemon
+    // answering with an error status (IpcError.unexpectedStatus: no registration, API error), and the 2026.9 app's state dumps ("ipcError: null") - all common on healthy devices (2026-12-17 sample)
+    const boot0=grep(X,/Bootstrap failed|Error initializing client/i),nod0=grep(X,/DaemonNotRunning|daemon (still )?not available|Error creating IPC client|Failed to connect to (the )?daemon|IPC error|IpcError(?!:\s*null)|(?:daemon|ipc|warp[-_]svc)[^\n]{0,80}Connection refused/i).filter(i=>!/Connectivity verifier|meant for other GUI instance|IpcError\.unexpectedStatus/i.test(X.msg[i]));
     const boot=boot0.filter(rec),nod=nod0.filter(rec);
     if((boot0.length>=2||nod0.length>=5)&&!(boot.length>=2||nod.length>=5))guiOld.push({X,n:boot0.length+nod0.length,last:X.t[boot0.concat(nod0).sort((a,b)=>a-b).pop()]});
     const vis=grep(X,/Window visibility changed|showWindow: START|hideWindow: START|window (shown|hidden)/i).filter(rec);
@@ -450,13 +452,16 @@ function detect(){
       guiNow.push({X,boot,nod,vis,flap,fw,pids});}
   }
   const guiOne=({X,boot,nod,vis,flap,fw,pids})=>{
-      add({sev:flap>=10||boot.length>=5?'warn':'info',id:'gui-'+X.name,title:'The app ('+X.name+') kept failing to talk to the daemon'+(flap>=10?' and kept showing and hiding its window':''),when:firstLast(X,boot.concat(nod).sort((a,b)=>a-b)),
+      // window events alone, with no IPC or start-up errors, are the app popping up while it connects (the Windows app shows its window
+      // at each connect stage), not the stale-app loop
+      const onlyVis=!boot.length&&!nod.length;
+      add({sev:onlyVis?'info':flap>=10||boot.length>=5?'warn':'info',id:'gui-'+X.name,title:onlyVis?'The app ('+X.name+') showed its window '+flap+' times in one minute':'The app ('+X.name+') kept failing to talk to the daemon'+(flap>=10?' and kept showing and hiding its window':''),when:firstLast(X,boot.concat(nod).sort((a,b)=>a-b)),
         body:[nf(boot.length)+' start-up failures, '+nf(nod.length)+' "daemon not available" or IPC errors'+(vis.length?', '+nf(vis.length)+' window show/hide events (up to '+flap+' in one minute)':'')+(pids.size>1?'. '+pids.size+' app processes appear ('+[...pids].join(', ')+'), so the app was restarted':'')+'.',
-          'Each show/hide can take keyboard focus. If the daemon is stopped or upgraded under a running app, the app loops like this until it’s restarted.'],
-        ev:boot.slice(0,2).concat(nod.slice(0,2)).map(i=>evl(X,i)),steps:['Line this up with the daemon start times above.','If the window keeps stealing focus, quit the app (kill warp-taskbar on Linux, quit from the menu bar on macOS, Task Manager on Windows), then restart it.'],
+          onlyVis?'There were no errors talking to the daemon, so this is the app opening its window as the connection changed state. Look closer only if the user reports the window stealing focus.':'Each show/hide can take keyboard focus. If the daemon is stopped or upgraded under a running app, the app loops like this until it’s restarted.'],
+        ev:boot.slice(0,2).concat(nod.slice(0,2)).map(i=>evl(X,i)),steps:onlyVis?[]:['Line this up with the daemon start times above.','If the window keeps stealing focus, quit the app (kill warp-taskbar on Linux, quit from the menu bar on macOS, Task Manager on Windows), then restart it.'],
         jump:{fam:X.name,q:'Bootstrap failed|IPC|visibility'},span:fw||undefined});
   };
-  const guiBad=g=>g.flap>=10||g.boot.length>=5;
+  const guiBad=g=>(g.flap>=10&&(g.boot.length||g.nod.length))||g.boot.length>=5;
   if(guiNow.length<=3)guiNow.forEach(guiOne);
   else{guiNow.filter(guiBad).slice(0,2).forEach(guiOne);const rest=guiNow.filter(g=>!guiBad(g)||guiNow.filter(guiBad).indexOf(g)>=2);
     if(rest.length)add({sev:rest.some(guiBad)?'warn':'info',id:'gui-many',title:rest.length+' app logs (one per signed-in user) show errors talking to the daemon',
