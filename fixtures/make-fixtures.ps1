@@ -150,6 +150,27 @@ $wl = @{
 }
 New-Zip (Join-Path $Out 'winloop.zip') $wl
 
+# ---------------- Windows: diag caught between tunnel-adapter drops (made-up values) ----------------
+# Only 5 TunDriverStopped drops, all in the half hour before the diag (too few for the tunnel-loop finding), and the
+# diag ran 60 s after the last one: the not-connected finding should name the drops (2026-12-18 sample).
+$b = [datetime]::SpecifyKind([datetime]'2026-12-10T08:30:00', 'Utc')
+$d = New-Object Collections.Generic.List[string]
+$d.Add((L $b 'INFO' 'warp::warp_service' 'Starting WarpService pid=5130 run_id=y'))
+$d.Add((L $b.AddMilliseconds(1) 'INFO' 'warp::warp_service' 'Version: 2026.9.4083.0'))
+foreach ($s in 600, 900, 1200, 1500, 2050) {
+  $t = $b.AddSeconds($s)
+  $d.Add((L $t 'INFO' 'actor_connection::handler' 'Connection startup completed'))
+  $d.Add((L $t.AddSeconds(200) 'WARN' 'actor_connection::handler' 'Connection experienced runtime error error=TunnelError(TunDriverStopped)'))
+}
+$wd = @{
+  'platform.txt' = "windows`r`n"
+  'version.txt' = "2026.9.4083.0`r`n"
+  'warp-status.txt' = "Ok(Disconnected(InternalTunnelError))`r`n"
+  'date.txt' = "Thu, 10 Dec 2026 09:08:30 +0000`r`n"
+  'daemon.log' = ($d -join "`r`n") + "`r`n"
+}
+New-Zip (Join-Path $Out 'windrop.zip') $wd
+
 # ---------------- macOS: healthy, with system-log noise that must NOT be reported (made-up values) ----------------
 # Other apps crashing or being refused in launchd/install logs, the captive-portal probe meeting TLS inspection,
 # a UDP source-port clash, the app's connectivity verifier being refused, and install.log's two-digit timezone.
